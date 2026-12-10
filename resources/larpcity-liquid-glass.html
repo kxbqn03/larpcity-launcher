@@ -1320,12 +1320,23 @@
                     <span class="sw-track"><span class="sw-thumb"></span></span>
                     <span>公网可见（自动激活代理上报与 UDP 穿透）</span>
                   </label>
-                  <div id="hostResultWell" class="lg-well" style="padding:10px 12px;display:none;">
-                    <div style="font-size:11px;color:var(--ink-muted);margin-bottom:4px;">公网直连房号 / 证书指纹</div>
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                      <code id="hostJoinCode" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">neon-vice.tun.ply.gg:50538</code>
-                      <button id="btnCopyHostCode" class="quiet-btn" style="height:26px;padding:0 10px;font-size:11px;">复制</button>
+                  <div id="hostResultWell" class="lg-well" style="padding:9px 11px;display:flex;flex-direction:column;gap:6px;">
+                    <div id="hostNetWarn" style="font-size:11px;line-height:1.4;color:#FFD60A;">
+                      尚未绑定公网地址 · 点「Playit网页」添加 Custom UDP → 30120 或手动填入 .ply.gg:端口
                     </div>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <input id="inpPublicAddr" aria-label="公网穿透地址" class="glass-input" placeholder="如：neon-vice.ply.gg:45123 或 公网IP:30120" style="flex:1;height:28px;font-size:11.5px;font-family:var(--font-mono);" />
+                      <button id="btnSavePublicAddr" class="quiet-btn" style="height:28px;padding:0 10px;font-size:11px;flex-shrink:0;">保存</button>
+                      <button id="btnOpenPlayitWeb" class="quiet-btn" style="height:28px;padding:0 10px;font-size:11px;flex-shrink:0;">Playit网页</button>
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <code id="hostJoinCode" style="font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">等待启动房间或绑定公网穿透地址...</code>
+                      <div style="display:flex;gap:6px;flex-shrink:0;">
+                        <button id="btnCopyHostCode" class="quiet-btn" style="height:26px;padding:0 9px;font-size:11px;">复制指令</button>
+                        <button id="btnCopyFriendGuide" class="quiet-btn" style="height:26px;padding:0 9px;font-size:11px;">邀请朋友</button>
+                      </div>
+                    </div>
+                    <div id="hostLanMeta" style="font-size:10.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">局域网直连：自动检测中 · 证书指纹自动附带</div>
                   </div>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <button id="btnMpDiag" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">公网诊断/UPnP</button>
@@ -1434,7 +1445,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.1</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.2</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -2157,6 +2168,29 @@
     } catch (e) { toast(`刷新失败：${e.message || e}`); }
     finally { btn.disabled = false; }
   };
+  let cachedPublicHostAddr = "";
+  let cachedLanHostAddr = "";
+  let cachedServerFp = "";
+  function updateHostSharePanel() {
+    const typed = ($("#inpPublicAddr")?.value || "").trim();
+    const pub = typed || cachedPublicHostAddr;
+    const addr = pub || cachedLanHostAddr || "";
+    if (pub) {
+      $("#hostNetWarn").style.color = "#30D158";
+      $("#hostNetWarn").textContent = `公网地址已绑定：${pub}（朋友可直接直连或从公网列表加入）`;
+    } else {
+      $("#hostNetWarn").style.color = "#FFD60A";
+      $("#hostNetWarn").textContent = "尚未绑定公网地址：外网朋友无法直连局域网 IP，请点「Playit网页」创建 Custom UDP → 30120，或手动粘贴到下方保存";
+    }
+    if (addr) {
+      $("#hostJoinCode").textContent = cachedServerFp ? `join ${addr} ${cachedServerFp}` : `connect ${addr}`;
+    } else {
+      $("#hostJoinCode").textContent = "等待启动房间或绑定公网穿透地址...";
+    }
+    const fpShort = cachedServerFp ? `${cachedServerFp.slice(0, 12)}…` : "启动后读取";
+    $("#hostLanMeta").textContent = `同局域网直连：${cachedLanHostAddr || "探测中"} · 证书指纹：${fpShort}`;
+  }
+
   $("#btnStartHost").onclick = async () => {
     const pub = $("#chkPublicHost").checked;
     const name = $("#inpHostName").value.trim() || "罪恶都市好友房";
@@ -2165,12 +2199,13 @@
       btn.disabled = true;
       try {
         const res = await hostCall("mp.startHost", { name, isPublic: pub });
-        if (res?.joinCode) $("#hostJoinCode").textContent = res.joinCode;
+        if (res?.state) hydrateAppState(res.state);
+        if (res?.joinCode) cachedPublicHostAddr = res.joinCode.includes("192.168.") ? cachedPublicHostAddr : res.joinCode;
+        updateHostSharePanel();
         if (res?.running) {
           $("#hostDot").style.background = "var(--dot-ready)";
           $("#hostDot").style.boxShadow = "0 0 10px var(--dot-ready)";
           $("#hostStatusMeta").textContent = res.statusMeta || (pub ? "运行中 · 公网上报中" : "运行中 · 局域网");
-          $("#hostResultWell").style.display = "block";
           $("#btnStopHost").style.display = "inline-flex";
           $("#btnStartHost").textContent = "重启房间";
         }
@@ -2182,27 +2217,59 @@
     $("#hostDot").style.background = "var(--dot-ready)";
     $("#hostDot").style.boxShadow = "0 0 10px var(--dot-ready)";
     $("#hostStatusMeta").textContent = pub ? "运行中 · 公网已上线" : "运行中 · 仅局域网";
-    $("#hostResultWell").style.display = pub ? "block" : "none";
     $("#btnStopHost").style.display = "inline-flex";
     $("#btnStartHost").textContent = "重启房间";
     toast(pub ? "私服已启动并自动穿透上线" : "局域网私服已启动");
   };
   $("#btnStopHost").onclick = async () => {
-    try { if (isDesktop) await hostCall("mp.stopHost"); } catch {}
+    try {
+      if (isDesktop) {
+        const res = await hostCall("mp.stopHost");
+        if (res?.state) hydrateAppState(res.state);
+      }
+    } catch {}
     $("#hostDot").style.background = "var(--ink-muted)";
     $("#hostDot").style.boxShadow = "none";
     $("#hostStatusMeta").textContent = "已停止";
-    $("#hostResultWell").style.display = "none";
     $("#btnStopHost").style.display = "none";
     $("#btnStartHost").textContent = "一键开房";
     toast("房间已关闭");
   };
+  $("#btnSavePublicAddr").onclick = async () => {
+    const addr = $("#inpPublicAddr").value.trim();
+    if (!isDesktop) {
+      cachedPublicHostAddr = addr;
+      updateHostSharePanel();
+      return toast(addr ? `已绑定公网地址：${addr}` : "已清空公网地址");
+    }
+    const btn = $("#btnSavePublicAddr");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("mp.setPublicAddr", { addr });
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "公网地址已保存");
+    } catch (e) { toast(`保存失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnOpenPlayitWeb").onclick = async () => {
+    if (!isDesktop) return toast("将打开 https://playit.gg/account/tunnels");
+    try { toast((await hostCall("mp.openPlayitWeb"))?.msg || "已打开 Playit 网页"); }
+    catch (e) { toast(`打开失败：${e.message || e}`); }
+  };
   $("#btnCopyHostCode").onclick = async () => {
-    const txt = $("#hostJoinCode").textContent;
+    const addr = $("#inpPublicAddr").value.trim() || cachedPublicHostAddr || cachedLanHostAddr;
     if (isDesktop) {
-      try { toast((await hostCall("mp.copyJoinCode", { code: txt }))?.msg || `已复制 ${txt}`); }
+      try { toast((await hostCall("mp.copyInvite", { mode: "cmd", addr }))?.msg || "已复制直连指令"); }
       catch (e) { toast(`复制失败：${e.message || e}`); }
-    } else toast(`已复制直连房号 ${txt}`);
+    } else toast(`已复制直连指令：${$("#hostJoinCode").textContent}`);
+  };
+  $("#btnCopyFriendGuide").onclick = async () => {
+    const addr = $("#inpPublicAddr").value.trim() || cachedPublicHostAddr || cachedLanHostAddr;
+    if (!addr) return toast("请先一键开房或绑定公网地址");
+    if (isDesktop) {
+      try { toast((await hostCall("mp.copyInvite", { mode: "guide", addr }))?.msg || "已复制好友邀请指南"); }
+      catch (e) { toast(`复制失败：${e.message || e}`); }
+    } else toast("已复制微信/QQ好友邀请指引");
   };
   $("#btnMpDiag").onclick = async () => {
     if (!isDesktop) return toast("浏览器预览模式 · 桌面版可执行 UPnP / 双重 NAT 自动诊断");
@@ -2219,14 +2286,17 @@
     if (!isDesktop) return toast("浏览器预览模式 · 桌面版可一键开启 Playit UDP 公网穿透");
     const btn = $("#btnMpPlayit");
     btn.disabled = true;
-    toast("正在启动内置 Playit 免公网 IP 穿透...");
+    $("#srvConsoleBox").classList.add("open");
+    toast("正在启动内置 Playit 公网穿透...");
     try {
       const res = await hostCall("mp.startPlayit");
+      if (res?.state) hydrateAppState(res.state);
       if (res?.publicAddr) {
-        $("#hostResultWell").style.display = "block";
-        $("#hostJoinCode").textContent = res.publicAddr;
+        cachedPublicHostAddr = res.publicAddr;
+        $("#inpPublicAddr").value = res.publicAddr;
+        updateHostSharePanel();
       }
-      if (res?.claimUrl) openSimpleSheet("Playit 公网穿透首次认领", "playit.gg Tunnel", `请在浏览器完成一次性设备认领后自动生效：\n${res.claimUrl}`, "UDP 30120");
+      if (res?.claimUrl) openSimpleSheet("Playit 公网穿透首次认领", "playit.gg Tunnel", `请在浏览器完成一次性设备认领并添加 Custom UDP → 30120 隧道：\n${res.claimUrl}`, "UDP 30120");
       toast(res?.msg || "Playit 状态已更新");
     } catch (e) { toast(`穿透启动失败：${e.message || e}`); }
     finally { btn.disabled = false; }
@@ -2477,7 +2547,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.1");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.2");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -3050,9 +3120,21 @@
     if (typeof s.playerName === "string" && s.playerName) $("#inpPlayerName").value = s.playerName;
     if (s.sixmStatusMeta) $("#mpBridgeMeta").textContent = s.sixmStatusMeta;
     if (s.serverName) $("#inpHostName").value = s.serverName;
+    if (typeof s.serverPublicAddr === "string") {
+      cachedPublicHostAddr = s.serverPublicAddr;
+      if (document.activeElement !== $("#inpPublicAddr")) $("#inpPublicAddr").value = s.serverPublicAddr;
+    }
+    if (typeof s.serverLanAddr === "string") cachedLanHostAddr = s.serverLanAddr;
+    if (typeof s.serverFingerprint === "string") cachedServerFp = s.serverFingerprint;
+    if (typeof s.playitRunning === "boolean") {
+      $("#btnMpPlayit").textContent = s.playitRunning ? "停止穿透(运行中)" : "公网穿透(Playit)";
+    }
+    updateHostSharePanel();
     if (typeof s.serverRunning === "boolean") {
       $("#hostDot").style.background = s.serverRunning ? "var(--dot-ready)" : "var(--ink-muted)";
-      $("#hostStatusMeta").textContent = s.serverRunning ? "运行中 · 私服在线" : "未启动 · 自动穿透准备就绪";
+      $("#hostStatusMeta").textContent = s.serverRunning
+        ? (cachedPublicHostAddr ? "运行中 · 公网穿透在线" : "运行中 · 私服在线")
+        : "未启动 · 自动穿透准备就绪";
       $("#btnStopHost").style.display = s.serverRunning ? "inline-flex" : "none";
       $("#btnStartHost").textContent = s.serverRunning ? "重启房间" : "一键开房";
     }
@@ -3080,7 +3162,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.1";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.2";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

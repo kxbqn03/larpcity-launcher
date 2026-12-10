@@ -1,6 +1,7 @@
 use crate::types::{EventCallback, SixmClientSettings, SixmServerConfig};
 use regex::Regex;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -426,6 +427,16 @@ impl SixMManager {
             }
         }
         cfg
+    }
+
+    /// Compute lowercase SHA-256 hex digest of `sixm-server.cert` if present on disk.
+    pub fn read_server_cert_fingerprint(&self) -> String {
+        let cert_path = self.server_dir.join("sixm-server.cert");
+        let Ok(bytes) = fs::read(cert_path) else {
+            return String::new();
+        };
+        let digest = Sha256::digest(&bytes);
+        digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     pub fn save_server_config(&self, cfg: &SixmServerConfig) -> Result<(), String> {
@@ -958,7 +969,8 @@ pub fn start_server_process(
 
     let lines = Arc::new(Mutex::new(VecDeque::with_capacity(CONSOLE_RING_CAPACITY)));
     let running = Arc::new(AtomicBool::new(true));
-    let fingerprint = Arc::new(Mutex::new(String::new()));
+    let initial_fp = mgr.read_server_cert_fingerprint();
+    let fingerprint = Arc::new(Mutex::new(initial_fp));
     let child_arc = Arc::new(Mutex::new(Some(child)));
 
     if let Some(ref proxy_url) = resolved_proxy {

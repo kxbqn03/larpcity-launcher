@@ -271,15 +271,15 @@ impl AppCore {
             Some(self.emit.clone()),
         );
 
-        // 3. SixM local bridge
+        // 3. SixM local bridge + initial room list sync
         let bridge = self.sixm_bridge.clone();
         let sixm_mgr_root = self.larp_root.clone();
         let auto_check = self.cfg.lock().map(|c| c.auto_check_update).unwrap_or(true);
         let core_clone = Arc::clone(self);
         thread::spawn(move || {
+            let mgr = SixMManager::new(&sixm_mgr_root);
+            let mut cs = mgr.read_client_settings();
             if bridge.start() {
-                let mgr = SixMManager::new(&sixm_mgr_root);
-                let mut cs = mgr.read_client_settings();
                 if cs.use_local_bridge {
                     let _ = mgr.save_client_settings(&cs, Some(&bridge.base_url()));
                 } else {
@@ -287,8 +287,16 @@ impl AppCore {
                     let _ = mgr.save_client_settings(&cs, Some(&bridge.base_url()));
                 }
             }
+            let proxy = core_clone
+                .cfg
+                .lock()
+                .map(|c| c.update_proxy.clone())
+                .unwrap_or_default();
+            let _ = bridge.refresh_remote_cache(&cs.api_url, Some(&proxy));
             if auto_check {
                 core_clone.silent_startup_update_check();
+            } else {
+                (core_clone.emit)("stateSync", core_clone.build_web_app_state());
             }
         });
     }
@@ -370,14 +378,32 @@ impl AppCore {
         let rooms = self.sixm_bridge.list_rooms();
         let client_cfg = self.sixm_mgr.read_client_settings();
         let srv_cfg = self.sixm_mgr.load_server_config();
-        let (srv_running, srv_console) = {
+        let (srv_running, srv_console, srv_live_fp) = {
             let mut g = self.server_handle.lock().unwrap();
             if let Some(h) = g.as_mut() {
-                (h.is_running(), h.recent_lines().join("\n"))
+                (h.is_running(), h.recent_lines().join("\n"), h.fingerprint())
             } else {
-                (false, String::new())
+                (false, String::new(), String::new())
             }
         };
+        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+        let cached_pub = self.last_public_addr.lock().unwrap().clone();
+        let playit_addr = self.sixm_tunnel.last_tunnel_address();
+        let server_public_addr = if !playit_addr.is_empty() {
+            playit_addr.clone()
+        } else if !cached_pub.is_empty() {
+            cached_pub
+        } else {
+            srv_cfg.public_addr.trim().to_string()
+        };
+        let server_lan_addr = format!("{}:{port}", get_primary_lan_ipv4());
+        let server_fp = if !srv_live_fp.is_empty() {
+            srv_live_fp
+        } else {
+            self.sixm_mgr.read_server_cert_fingerprint()
+        };
+        let playit_running = self.sixm_tunnel.is_running();
+        let playit_claim = self.last_claim_url.lock().unwrap().clone();
         let saves = list_saves(&self.larp_root);
         let rels = self.releases.lock().unwrap().clone();
         let snaps = self.version_mgr.lock().unwrap().list_local_snapshots();
@@ -468,6 +494,13 @@ impl AppCore {
             "sixmStatusMeta": sixm_status_meta,
             "serverName": srv_cfg.list_name,
             "serverRunning": srv_running,
+            "serverPublicAddr": server_public_addr,
+            "serverLanAddr": server_lan_addr,
+            "serverFingerprint": server_fp,
+            "serverPublicListing": srv_cfg.public_listing,
+            "playitRunning": playit_running,
+            "playitAddr": playit_addr,
+            "playitClaimUrl": playit_claim,
             "srvConsole": srv_console,
             "saves": saves,
             "releases": rels.iter().map(|r| json!({
@@ -573,7 +606,67 @@ impl AppCore {
         }
     }
 
-    pub fn execute_command(&self, cmd: &str, p: &Value) -> Result<Value, String> {
+    fn current_server_fingerprint(&self) -> String {
+        let live = self
+            .server_handle
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|h| h.fingerprint())
+            .unwrap_or_default();
+        if !live.is_empty() {
+            live
+        } else {
+            self.sixm_mgr.read_server_cert_fingerprint()
+        }
+    }
+
+    fn apply_public_addr_and_sync(
+        self: &Arc<Self>,
+        addr: &str,
+        restart_if_running: bool,
+    ) -> Result<bool, String> {
+        let clean = addr.trim().to_string();
+        *self.last_public_addr.lock().unwrap() = clean.clone();
+        let mut srv_cfg = self.sixm_mgr.load_server_config();
+        let changed = srv_cfg.public_addr.trim() != clean;
+        srv_cfg.public_addr = clean.clone();
+        if !clean.is_empty() {
+            srv_cfg.public_listing = true;
+        }
+        self.sixm_mgr.save_server_config(&srv_cfg)?;
+
+        let mut restarted = false;
+        let running_now = {
+            let mut g = self.server_handle.lock().unwrap();
+            if let Some(h) = g.as_mut() {
+                h.is_running()
+            } else {
+                false
+            }
+        };
+
+        if running_now && restart_if_running && changed {
+            let old = self.server_handle.lock().unwrap().take();
+            if let Some(h) = old {
+                let _ = h.stop();
+            }
+            let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+            let handle = start_server_process(&self.larp_root, Some(&proxy), self.emit.clone())?;
+            let fp = handle.fingerprint();
+            self.sixm_bridge
+                .update_local_server(handle.is_running(), &srv_cfg, &fp, &get_primary_lan_ipv4());
+            *self.server_handle.lock().unwrap() = Some(handle);
+            restarted = true;
+        } else {
+            let fp = self.current_server_fingerprint();
+            self.sixm_bridge
+                .update_local_server(running_now, &srv_cfg, &fp, &get_primary_lan_ipv4());
+        }
+        Ok(restarted)
+    }
+
+    pub fn execute_command(self: &Arc<Self>, cmd: &str, p: &Value) -> Result<Value, String> {
         let get_str = |k: &str, def: &str| -> String {
             p.get(k)
                 .and_then(|v| v.as_str())
@@ -894,6 +987,7 @@ impl AppCore {
                     "ok": running,
                     "running": running,
                     "joinCode": join_code,
+                    "state": self.build_web_app_state(),
                     "msg": "私服启动指令已下发"
                 }))
             }
@@ -905,14 +999,118 @@ impl AppCore {
                 }
                 let srv_cfg = self.sixm_mgr.load_server_config();
                 self.sixm_bridge.update_local_server(false, &srv_cfg, "", &get_primary_lan_ipv4());
-                Ok(json!({ "ok": true }))
+                Ok(json!({ "ok": true, "state": self.build_web_app_state() }))
             }
 
             "mp.copyJoinCode" => {
-                let code = get_str("code", "");
-                let txt = format!("connect {code}");
+                let mut code = get_str("code", "").trim().to_string();
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                if code.is_empty() {
+                    let pa = self.last_public_addr.lock().unwrap().clone();
+                    if !pa.is_empty() {
+                        code = pa;
+                    } else if !srv_cfg.public_addr.trim().is_empty() {
+                        code = srv_cfg.public_addr.trim().to_string();
+                    } else {
+                        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                        code = format!("{}:{port}", get_primary_lan_ipv4());
+                    }
+                }
+                let lower = code.to_ascii_lowercase();
+                let fp = self.current_server_fingerprint();
+                let txt = if lower.starts_with("join ") || lower.starts_with("connect ") {
+                    code
+                } else if !fp.is_empty() {
+                    format!("join {code} {fp}")
+                } else {
+                    format!("connect {code}")
+                };
                 set_clipboard_text(&txt)?;
-                Ok(json!({ "ok": true, "msg": format!("已复制：{txt}") }))
+                Ok(json!({ "ok": true, "cmd": txt, "msg": format!("已复制直连指令：{txt}") }))
+            }
+
+            "mp.setPublicAddr" => {
+                let raw = get_str("addr", "").trim().to_string();
+                let cleaned = raw
+                    .trim_start_matches("join ")
+                    .trim_start_matches("connect ")
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let restarted = self.apply_public_addr_and_sync(&cleaned, true)?;
+                let msg = if cleaned.is_empty() {
+                    "已清空公网地址（恢复仅局域网模式）".to_string()
+                } else if restarted {
+                    format!("已绑定公网地址 {cleaned} 并自动重启私服上报公网列表")
+                } else {
+                    format!("已绑定公网地址：{cleaned}（一键开房时将自动上报公网）")
+                };
+                Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": msg }))
+            }
+
+            "mp.openPlayitWeb" => {
+                let claim = self.last_claim_url.lock().unwrap().clone();
+                let url = if !claim.trim().is_empty() {
+                    claim
+                } else {
+                    "https://playit.gg/account/tunnels".to_string()
+                };
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = Command::new("cmd.exe")
+                        .args(["/C", "start", "", &url])
+                        .creation_flags(0x0800_0000)
+                        .spawn();
+                }
+                Ok(json!({ "ok": true, "url": url, "msg": format!("已在浏览器打开 {url}") }))
+            }
+
+            "mp.copyInvite" => {
+                let mode = get_str("mode", "guide");
+                let mut addr = get_str("addr", "").trim().to_string();
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                if addr.is_empty() {
+                    let pa = self.last_public_addr.lock().unwrap().clone();
+                    if !pa.is_empty() {
+                        addr = pa;
+                    } else if !srv_cfg.public_addr.trim().is_empty() {
+                        addr = srv_cfg.public_addr.trim().to_string();
+                    } else {
+                        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                        addr = format!("{}:{port}", get_primary_lan_ipv4());
+                    }
+                }
+                let fp = self.current_server_fingerprint();
+                let cmd_txt = if !fp.is_empty() {
+                    format!("join {addr} {fp}")
+                } else {
+                    format!("connect {addr}")
+                };
+                let text = if mode == "cmd" {
+                    cmd_txt.clone()
+                } else {
+                    let rname = if srv_cfg.list_name.trim().is_empty() {
+                        "LarpCity GTA 6 好友联机房"
+                    } else {
+                        srv_cfg.list_name.trim()
+                    };
+                    format!(
+                        "【LarpCity GTA6 联机邀请】\n房间名称：{rname}\n联机地址：{addr}\n直连指令：\n{cmd_txt}\n\n加入方法：\n1. 打开 LarpCity 启动器 →「联机」→ 顶部输入框点「粘贴」→「进入房间」（无需梯子直连）；\n2. 或进游戏后按 HOME 打开控制台，Ctrl+V 粘贴上方指令回车即可。"
+                    )
+                };
+                set_clipboard_text(&text)?;
+                Ok(json!({
+                    "ok": true,
+                    "cmd": cmd_txt,
+                    "msg": if mode == "cmd" {
+                        format!("已复制直连指令：{cmd_txt}")
+                    } else {
+                        format!("已复制好友联机邀请（地址：{addr}），直接微信/QQ 发给朋友即可")
+                    }
+                }))
             }
 
             "mp.diagnoseNet" => {
@@ -951,26 +1149,43 @@ impl AppCore {
             "mp.startPlayit" => {
                 if self.sixm_tunnel.is_running() {
                     self.sixm_tunnel.stop_playit();
-                    return Ok(json!({ "ok": true, "msg": "已停止 Playit 穿透隧道" }));
+                    return Ok(json!({
+                        "ok": true,
+                        "playitRunning": false,
+                        "state": self.build_web_app_state(),
+                        "msg": "已停止 Playit 穿透隧道"
+                    }));
                 }
                 let proxy = self.cfg.lock().unwrap().update_proxy.clone();
-                let mut srv_cfg = self.sixm_mgr.load_server_config();
+                let srv_cfg = self.sixm_mgr.load_server_config();
                 let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
-                let (claim, addr, status) = self.sixm_tunnel.start_playit(port, Some(&proxy))?;
+                let weak = Arc::downgrade(self);
+                let on_ready: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |discovered| {
+                    if let Some(app) = weak.upgrade() {
+                        let _ = app.apply_public_addr_and_sync(&discovered, true);
+                        (app.emit)("toast", json!(format!("Playit 公网地址已自动生效：{discovered}")));
+                        (app.emit)("stateSync", app.build_web_app_state());
+                    }
+                });
+                let (claim, addr, status) = self.sixm_tunnel.start_playit(
+                    port,
+                    Some(&proxy),
+                    Some(self.emit.clone()),
+                    Some(on_ready),
+                )?;
                 if let Some(ref c) = claim {
                     *self.last_claim_url.lock().unwrap() = c.clone();
                     let _ = set_clipboard_text(c);
                 }
                 if let Some(ref a) = addr {
-                    *self.last_public_addr.lock().unwrap() = a.clone();
-                    srv_cfg.public_addr = a.clone();
-                    srv_cfg.public_listing = true;
-                    let _ = self.sixm_mgr.save_server_config(&srv_cfg);
+                    let _ = self.apply_public_addr_and_sync(a, true);
                 }
                 Ok(json!({
                     "ok": self.sixm_tunnel.is_running(),
+                    "playitRunning": self.sixm_tunnel.is_running(),
                     "publicAddr": addr.unwrap_or_default(),
                     "claimUrl": claim.unwrap_or_default(),
+                    "state": self.build_web_app_state(),
                     "msg": status
                 }))
             }

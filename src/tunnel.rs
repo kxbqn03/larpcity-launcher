@@ -3,9 +3,9 @@ use crate::sixm::{
     DEFAULT_LIST_SITE, SixMManager, build_http_agent, download_asset_with_progress,
     get_string_with_github_mirror, resolve_proxy_description,
 };
-use crate::types::SixmServerConfig;
+use crate::types::{EventCallback, SixmServerConfig};
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
@@ -37,6 +37,24 @@ fn tunnel_addr_regex() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\b([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.ply\.gg:\d{2,5})\b")
             .expect("valid tunnel addr regex")
+    })
+}
+
+fn tunnel_joinmc_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\b([A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.joinmc\.link:\d{2,5})\b")
+            .expect("valid joinmc regex")
+    })
+}
+
+fn tunnel_forward_ip_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(\d{1,3}(?:\.\d{1,3}){3}:\d{2,5})\s*(?:=>|->)\s*(?:127\.0\.0\.1|localhost|0\.0\.0\.0):\d{2,5}\b",
+        )
+        .expect("valid forward ip regex")
     })
 }
 
@@ -427,26 +445,35 @@ impl SixMPublicTunnel {
         Ok(())
     }
 
-    /// Fetch (if missing) and spawn `playit.exe --stdout`, extracting claim URL or `*.ply.gg:port`
-    /// and persisting `public_addr` to `server.toml`.
+    /// Fetch (if missing) and spawn `playit.exe --stdout`, extracting claim URL or tunnel address,
+    /// streaming non-secret output to UI console, and invoking `on_tunnel_ready` once discovered.
     /// Returns `(claim_url, public_addr, status_message)`.
     pub fn start_playit(
         &self,
         port: u16,
         proxy: Option<&str>,
+        on_event: Option<EventCallback>,
+        on_tunnel_ready: Option<Arc<dyn Fn(String) + Send + Sync>>,
     ) -> Result<(Option<String>, Option<String>, String), String> {
         if self.is_running() {
             let claim = non_empty_opt(self.last_claim_url());
             let addr = non_empty_opt(self.last_tunnel_address());
             let msg = match (&addr, &claim) {
                 (Some(a), _) => format!("Playit 穿透已上线：{a}"),
-                (None, Some(_)) => "请在弹窗链接认领 Playit 设备".to_string(),
-                (None, None) => format!("Playit 后台穿透运行中（目标端口 {port}）"),
+                (None, Some(_)) => "请在浏览器完成 Playit 认领后，添加 Custom UDP → 30120 隧道".to_string(),
+                (None, None) => format!("Playit 穿透正在运行中（本地 UDP {port}），如未配置请前往 playit.gg 添加 Custom UDP → {port}"),
             };
             return Ok((claim, addr, msg));
         }
 
         self.ensure_playit_installed(proxy)?;
+        // Terminate orphaned background playit.exe instances left over from crashes/restarts
+        let _ = Command::new("taskkill.exe")
+            .args(["/F", "/IM", "playit.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        std::thread::sleep(Duration::from_millis(180));
+
         if let Ok(mut s) = self.last_claim_url.lock() {
             s.clear();
         }
@@ -483,6 +510,8 @@ impl SixMPublicTunnel {
             let claim_arc = Arc::clone(&self.last_claim_url);
             let addr_arc = Arc::clone(&self.last_tunnel_addr);
             let root = self.larp_root.clone();
+            let ev_cb = on_event.clone();
+            let ready_cb = on_tunnel_ready.clone();
             std::thread::spawn(move || {
                 let mut br = BufReader::new(pipe);
                 let mut buf = Vec::with_capacity(512);
@@ -492,6 +521,14 @@ impl SixMPublicTunnel {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buf);
+                            let clean = line.trim();
+                            if !clean.is_empty()
+                                && !clean.to_ascii_lowercase().contains("secret_key")
+                                && !clean.to_ascii_lowercase().contains("secret=")
+                                && let Some(ref cb) = ev_cb
+                            {
+                                cb("serverConsole", json!(format!("[Playit] {clean}")));
+                            }
                             if let Some(claim) = try_extract_playit_claim_url(&line) {
                                 let changed = claim_arc
                                     .lock()
@@ -522,6 +559,9 @@ impl SixMPublicTunnel {
                                     .unwrap_or(false);
                                 if changed {
                                     persist_public_addr_to_server_toml(&root, &addr);
+                                    if let Some(ref cb) = ready_cb {
+                                        cb(addr.clone());
+                                    }
                                     let _ = tx_c.send(PlayitSignal::Tunnel(addr));
                                 }
                             }
@@ -542,7 +582,7 @@ impl SixMPublicTunnel {
         }
         drop(tx);
 
-        let deadline = Instant::now() + Duration::from_millis(3500);
+        let deadline = Instant::now() + Duration::from_millis(6000);
         let mut found_claim: Option<String> = None;
         let mut found_addr: Option<String> = None;
 
@@ -578,10 +618,17 @@ impl SixMPublicTunnel {
             return Err("playit.exe 启动后提前退出，未能获取穿透地址。".to_string());
         }
 
+        let has_saved_secret = std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("playit_gg").join("playit.toml").is_file())
+            .unwrap_or(false)
+            || self.secret_path.is_file();
+
         let msg = if let Some(ref addr) = found_addr {
             format!("Playit 穿透已上线：{addr}")
         } else if found_claim.is_some() {
-            "请在弹窗链接认领 Playit 设备".to_string()
+            "请在打开的链接认领 Playit 设备并添加 Custom UDP → 30120 隧道".to_string()
+        } else if has_saved_secret {
+            format!("Playit 已登录但尚未配置隧道：请点击「Playit网页」前往 playit.gg 添加 Custom UDP（本地端口 {port}），添加后会自动捕获地址")
         } else {
             format!("Playit 后台穿透运行中（目标端口 {port}）")
         };
@@ -680,6 +727,8 @@ pub fn try_extract_playit_tunnel_address(line: &str) -> Option<String> {
     }
     tunnel_addr_regex()
         .captures(line)
+        .or_else(|| tunnel_joinmc_regex().captures(line))
+        .or_else(|| tunnel_forward_ip_regex().captures(line))
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_string())
 }
@@ -976,5 +1025,13 @@ mod tests {
     #[test]
     fn self_check_passes() {
         assert!(run_tunnel_self_check());
+        assert_eq!(
+            try_extract_playit_tunnel_address("ready: foo.gl.at.ply.gg:45123 -> 127.0.0.1:30120"),
+            Some("foo.gl.at.ply.gg:45123".to_string())
+        );
+        assert_eq!(
+            try_extract_playit_tunnel_address("tunnel 147.185.221.22:48219 => 127.0.0.1:30120"),
+            Some("147.185.221.22:48219".to_string())
+        );
     }
 }

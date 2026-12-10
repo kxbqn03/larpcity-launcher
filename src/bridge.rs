@@ -280,14 +280,14 @@ impl SixMLocalBridge {
                     cfg.list_name.trim()
                 };
                 let addr = if cfg.public_addr.trim().is_empty() {
-                    format!("127.0.0.1:{port}")
+                    format!("{lan_ip}:{port}")
                 } else {
                     cfg.public_addr.trim().to_string()
                 };
                 let desc = if cfg.public_addr.trim().is_empty() {
-                    format!("局域网: {lan_ip}:{port}")
+                    format!("局域网: {lan_ip}:{port} (尚未绑定公网地址)")
                 } else {
-                    format!("局域网: {lan_ip}:{port} | 公网: {}", cfg.public_addr.trim())
+                    format!("公网: {} | 局域网: {lan_ip}:{port}", cfg.public_addr.trim())
                 };
                 guard.local_private_server = Some(LocalServerEntry {
                     name: format!("{base_name} [本机私服]"),
@@ -402,72 +402,7 @@ impl SixMLocalBridge {
                 .body_mut()
                 .read_to_string()
                 .map_err(|e| format!("读取公网列表失败: {e}"))?;
-            let doc: Value =
-                serde_json::from_str(&body).map_err(|e| format!("解析公网列表 JSON 失败: {e}"))?;
-
-            let arr = if doc.is_array() {
-                doc.as_array()
-            } else {
-                doc.get("servers").and_then(|v| v.as_array())
-            };
-
-            let mut out = Vec::new();
-            if let Some(items) = arr {
-                for el in items {
-                    let Some(obj) = el.as_object() else {
-                        continue;
-                    };
-                    let name = read_json_str(obj, "name")
-                        .or_else(|| read_json_str(obj, "title"))
-                        .unwrap_or_else(|| "Unnamed Server".to_string());
-                    let mut addr = read_json_str(obj, "address")
-                        .or_else(|| read_json_str(obj, "addr"))
-                        .or_else(|| read_json_str(obj, "endpoint"))
-                        .unwrap_or_default();
-                    if addr.is_empty() {
-                        let host = read_json_str(obj, "host")
-                            .or_else(|| read_json_str(obj, "ip"))
-                            .unwrap_or_default();
-                        let port = read_json_u32(obj, "port", 30120);
-                        if !host.is_empty() {
-                            addr = format!("{host}:{port}");
-                        }
-                    }
-                    if addr.is_empty() {
-                        continue;
-                    }
-                    let players_count = read_json_u32(obj, "players", read_json_u32(obj, "online", 0));
-                    let max_players =
-                        read_json_u32(obj, "max_players", read_json_u32(obj, "maxPlayers", 32))
-                            .max(1);
-                    let fingerprint = read_json_str(obj, "fingerprint")
-                        .or_else(|| read_json_str(obj, "cert"))
-                        .or_else(|| read_json_str(obj, "sha256"))
-                        .unwrap_or_default();
-                    let story = read_json_bool(obj, "story");
-                    let desc = read_json_str(obj, "description").unwrap_or_default();
-                    let players = (1..=players_count).map(|i| format!("Player{i}")).collect();
-
-                    out.push(LocalServerEntry {
-                        name,
-                        description: if desc.trim().is_empty() {
-                            "官方公网缓存".to_string()
-                        } else {
-                            desc
-                        },
-                        tags: vec!["public".to_string()],
-                        port: parse_port_from_bind(&addr, 30120),
-                        join_address: addr,
-                        max_players,
-                        players,
-                        fingerprint,
-                        version: SIXM_PROTO_VERSION,
-                        story,
-                        last_seen: Instant::now(),
-                    });
-                }
-            }
-            Ok(out)
+            parse_remote_server_list(&body)
         })();
 
         match fetch_res {
@@ -713,15 +648,123 @@ fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<BridgeState>>) {
     let _ = stream.flush();
 }
 
+/// Rejects loopback, APIPA (169.254.0.0/16), unspecified, and Clash/Mihomo TUN fake-IP (198.18.0.0/15).
+pub fn is_valid_lan_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() {
+        return false;
+    }
+    let o = ip.octets();
+    // 198.18.0.0/15 is reserved for benchmarking / Clash fake-IP TUN adapters
+    !(o[0] == 198 && (o[1] == 18 || o[1] == 19))
+}
+
 /// Determine primary outbound LAN IPv4 address via routing-table UDP connect (no packets sent).
 pub fn get_primary_lan_ipv4() -> String {
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0")
-        && sock.connect("8.8.8.8:65530").is_ok()
-        && let Ok(local) = sock.local_addr()
-    {
-        return local.ip().to_string();
+    let probes = [
+        "192.168.1.1:65530",
+        "192.168.0.1:65530",
+        "192.168.10.1:65530",
+        "10.0.0.1:65530",
+        "172.16.0.1:65530",
+        "8.8.8.8:65530",
+    ];
+    for target in probes {
+        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0")
+            && sock.connect(target).is_ok()
+            && let Ok(local) = sock.local_addr()
+            && let IpAddr::V4(v4) = local.ip()
+            && is_valid_lan_ipv4(v4)
+        {
+            return v4.to_string();
+        }
     }
     "127.0.0.1".to_string()
+}
+
+fn parse_remote_server_list(body: &str) -> Result<Vec<LocalServerEntry>, String> {
+    let doc: Value =
+        serde_json::from_str(body).map_err(|e| format!("解析公网列表 JSON 失败: {e}"))?;
+
+    let arr = if doc.is_array() {
+        doc.as_array()
+    } else {
+        doc.get("servers").and_then(|v| v.as_array())
+    };
+
+    let mut out = Vec::new();
+    if let Some(items) = arr {
+        for el in items {
+            let Some(obj) = el.as_object() else {
+                continue;
+            };
+            let name = read_json_str(obj, "name")
+                .or_else(|| read_json_str(obj, "title"))
+                .unwrap_or_else(|| "Unnamed Server".to_string());
+            let port = read_json_u32(obj, "port", 30120).clamp(1, 65535);
+            let mut addr = read_json_str(obj, "join").unwrap_or_default();
+            if addr.is_empty() {
+                let raw_addr = read_json_str(obj, "address")
+                    .or_else(|| read_json_str(obj, "addr"))
+                    .or_else(|| read_json_str(obj, "endpoint"))
+                    .unwrap_or_default();
+                if !raw_addr.is_empty() {
+                    addr = if raw_addr.contains(':') {
+                        raw_addr
+                    } else {
+                        format!("{raw_addr}:{port}")
+                    };
+                }
+            }
+            if addr.is_empty() {
+                let host = read_json_str(obj, "host")
+                    .or_else(|| read_json_str(obj, "ip"))
+                    .unwrap_or_default();
+                if !host.is_empty() {
+                    addr = format!("{host}:{port}");
+                }
+            }
+            if addr.is_empty() {
+                continue;
+            }
+            let players: Vec<String> = match obj.get("players") {
+                Some(Value::Array(arr)) => arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect(),
+                _ => {
+                    let count = read_json_u32(obj, "players", read_json_u32(obj, "online", 0));
+                    (1..=count).map(|i| format!("Player{i}")).collect()
+                }
+            };
+            let max_players =
+                read_json_u32(obj, "max_players", read_json_u32(obj, "maxPlayers", 32)).max(1);
+            let fingerprint = read_json_str(obj, "fingerprint")
+                .or_else(|| read_json_str(obj, "cert"))
+                .or_else(|| read_json_str(obj, "sha256"))
+                .unwrap_or_default();
+            let story = read_json_bool(obj, "story");
+            let desc = read_json_str(obj, "description").unwrap_or_default();
+
+            out.push(LocalServerEntry {
+                name,
+                description: if desc.trim().is_empty() {
+                    "官方公网列表".to_string()
+                } else {
+                    desc
+                },
+                tags: vec!["public".to_string()],
+                port: parse_port_from_bind(&addr, port as u16),
+                join_address: addr,
+                max_players,
+                players,
+                fingerprint,
+                version: SIXM_PROTO_VERSION,
+                story,
+                last_seen: Instant::now(),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// Determine public global unicast IPv6 address if IPv6 internet routing is available.
@@ -884,9 +927,44 @@ pub fn run_bridge_self_check() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Ipv4Addr;
 
     #[test]
     fn self_check_passes() {
         assert!(run_bridge_self_check());
+    }
+
+    #[test]
+    fn is_valid_lan_ipv4_rejects_clash_tun_and_apipa() {
+        assert!(!is_valid_lan_ipv4(Ipv4Addr::new(198, 18, 0, 1)));
+        assert!(!is_valid_lan_ipv4(Ipv4Addr::new(198, 19, 10, 5)));
+        assert!(!is_valid_lan_ipv4(Ipv4Addr::new(169, 254, 1, 2)));
+        assert!(!is_valid_lan_ipv4(Ipv4Addr::new(127, 0, 0, 1)));
+        assert!(is_valid_lan_ipv4(Ipv4Addr::new(192, 168, 10, 104)));
+        assert!(is_valid_lan_ipv4(Ipv4Addr::new(10, 0, 0, 5)));
+    }
+
+    #[test]
+    fn parse_remote_server_json_handles_join_and_players_array() {
+        let sample = r#"{
+            "servers": [
+                {
+                    "name": "zzq测试",
+                    "description": "",
+                    "address": null,
+                    "port": 30120,
+                    "players": ["Alice", "Bob"],
+                    "max_players": 32,
+                    "fingerprint": "2036e6526776da95",
+                    "join": "103.151.173.197:30120",
+                    "story": false
+                }
+            ]
+        }"#;
+        let list = parse_remote_server_list(sample).expect("valid JSON");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].join_address, "103.151.173.197:30120");
+        assert_eq!(list[0].players, vec!["Alice", "Bob"]);
+        assert_eq!(list[0].fingerprint, "2036e6526776da95");
     }
 }
