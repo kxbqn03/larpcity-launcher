@@ -76,6 +76,10 @@ pub struct LauncherConfig {
     pub multiplayer_enabled: bool,
     pub sixm_auto_check: bool,
     pub sixm_server_port: u16,
+    #[serde(default)]
+    pub playit_auto_start: bool,
+    #[serde(default)]
+    pub room_password: String,
     pub extra_env: BTreeMap<String, String>,
     #[serde(flatten)]
     pub unknown_fields: BTreeMap<String, Value>,
@@ -135,6 +139,8 @@ impl Default for LauncherConfig {
             multiplayer_enabled: false,
             sixm_auto_check: true,
             sixm_server_port: 30120,
+            playit_auto_start: false,
+            room_password: String::new(),
             extra_env: BTreeMap::new(),
             unknown_fields: BTreeMap::new(),
         }

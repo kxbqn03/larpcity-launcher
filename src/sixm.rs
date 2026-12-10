@@ -439,6 +439,138 @@ impl SixMManager {
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    /// Create or remove the managed `resources/passguard` Luau password-protection resource.
+    /// Returns `Ok(true)` when a non-empty password is active, or `Ok(false)` when cleared.
+    pub fn sync_room_password_resource(&self, password: &str) -> Result<bool, String> {
+        let res_dir = self.server_dir.join("resources").join("passguard");
+        let clean_pwd: String = password
+            .chars()
+            .filter(|c| *c != '\r' && *c != '\n')
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if clean_pwd.is_empty() {
+            if res_dir.exists() {
+                fs::remove_dir_all(&res_dir)
+                    .map_err(|e| format!("清理房间密码插件失败: {e}"))?;
+            }
+            return Ok(false);
+        }
+
+        fs::create_dir_all(&res_dir)
+            .map_err(|e| format!("创建 passguard 资源目录失败: {e}"))?;
+
+        let resource_toml = "\
+description = \"LarpCity Room Password Guard\"\r\n\
+version = \"1.0\"\r\n\
+server_scripts = [\"server.luau\"]\r\n\
+autostart = true\r\n";
+        fs::write(res_dir.join("resource.toml"), resource_toml.as_bytes())
+            .map_err(|e| format!("写入 passguard resource.toml 失败: {e}"))?;
+
+        let pass_token: String = Sha256::digest(format!("larpcity-passguard:{clean_pwd}").as_bytes())
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let escaped_pwd = clean_pwd.replace('\\', "\\\\").replace('"', "\\\"");
+
+        let lua_src = format!(
+r#"-- Managed by LarpCity-Launcher (do not edit manually)
+local ROOM_PASSWORD = "{escaped_pwd}"
+local PASS_TOKEN = "{pass_token}"
+local ISOLATED_ZONE = 9999
+local MAX_TRIES = 3
+
+local pending: {{ [number]: {{ tries: number, warn_timer: number?, kick_timer: number? }} }} = {{}}
+
+local function clear_timers(id: number)
+	local st = pending[id]
+	if st == nil then
+		return
+	end
+	if st.warn_timer ~= nil then
+		clear_timer(st.warn_timer)
+	end
+	if st.kick_timer ~= nil then
+		clear_timer(st.kick_timer)
+	end
+	pending[id] = nil
+end
+
+on("player_joined", function(p)
+	if is_admin(p.id) then
+		return
+	end
+	if store.get("ok_" .. p.key) == PASS_TOKEN then
+		notice(p.id, "密码缓存已自动验证，欢迎回到房间！")
+		return
+	end
+	set_zone(p.id, ISOLATED_ZONE)
+	notice(p.id, "【房间加密】本房间已设置密码，请按 T 或 HOME 输入：/pass <密码>（45秒内未验证将自动请出）")
+	local warn_id = set_timeout(20000, function()
+		if pending[p.id] ~= nil then
+			notice(p.id, "【验证提醒】请输入 /pass <密码> 解锁正常世界，剩余 25 秒。")
+		end
+	end)
+	local kick_id = set_timeout(45000, function()
+		if pending[p.id] ~= nil then
+			pending[p.id] = nil
+			kick(p.id, "未在规定时间内输入正确房间密码 (/pass <密码>)")
+		end
+	end)
+	pending[p.id] = {{ tries = 0, warn_timer = warn_id, kick_timer = kick_id }}
+end)
+
+on("player_left", function(p)
+	clear_timers(p.id)
+end)
+
+on("impact", function(from: number, _imp)
+	if pending[from] ~= nil then
+		return false
+	end
+	return true
+end)
+
+local function handle_pass(src: number, args: {{ string }})
+	if src == 0 then
+		return
+	end
+	if pending[src] == nil then
+		notice(src, "你已通过房间密码验证。")
+		return
+	end
+	local entered = table.concat(args, " "):match("^%s*(.-)%s*$") or ""
+	if entered == ROOM_PASSWORD then
+		local p = player(src)
+		clear_timers(src)
+		set_zone(src, 0)
+		if p ~= nil then
+			store.set("ok_" .. p.key, PASS_TOKEN)
+		end
+		notice(src, "密码验证通过，已进入正常房间世界，祝游玩愉快！")
+		return
+	end
+	local st = pending[src]
+	st.tries += 1
+	if st.tries >= MAX_TRIES then
+		clear_timers(src)
+		kick(src, "房间密码错误次数过多")
+		return
+	end
+	notice(src, "密码错误，请重试 (/pass <密码>)，还剩 " .. tostring(MAX_TRIES - st.tries) .. " 次机会。")
+end
+
+register_command("pass", handle_pass, {{ help = "输入房间密码解锁: /pass <密码>" }})
+register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
+"#);
+
+        fs::write(res_dir.join("server.luau"), lua_src.as_bytes())
+            .map_err(|e| format!("写入 passguard server.luau 失败: {e}"))?;
+        Ok(true)
+    }
+
     pub fn save_server_config(&self, cfg: &SixmServerConfig) -> Result<(), String> {
         fs::create_dir_all(&self.server_dir)
             .map_err(|e| format!("创建 sixm-server 目录失败: {e}"))?;
@@ -1989,5 +2121,27 @@ mod tests {
     #[test]
     fn self_check_passes() {
         assert!(run_sixm_self_check());
+    }
+
+    #[test]
+    fn passguard_resource_sync_and_cleanup_works() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_passguard_{nonce}"));
+        let mgr = SixMManager::new(&tmp);
+
+        assert!(mgr.sync_room_password_resource(r#"a"b\c123"#).unwrap());
+        let res_dir = tmp.join("sixm-server").join("resources").join("passguard");
+        assert!(res_dir.join("resource.toml").is_file());
+        let lua = fs::read_to_string(res_dir.join("server.luau")).unwrap();
+        assert!(lua.contains(r#"local ROOM_PASSWORD = "a\"b\\c123""#));
+        assert!(lua.contains(r#"register_command("pass""#));
+
+        assert!(!mgr.sync_room_password_resource("   ").unwrap());
+        assert!(!res_dir.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

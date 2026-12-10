@@ -498,6 +498,8 @@ impl AppCore {
             "serverLanAddr": server_lan_addr,
             "serverFingerprint": server_fp,
             "serverPublicListing": srv_cfg.public_listing,
+            "playitAutoStart": cfg.playit_auto_start,
+            "roomPassword": cfg.room_password,
             "playitRunning": playit_running,
             "playitAddr": playit_addr,
             "playitClaimUrl": playit_claim,
@@ -664,6 +666,34 @@ impl AppCore {
                 .update_local_server(running_now, &srv_cfg, &fp, &get_primary_lan_ipv4());
         }
         Ok(restarted)
+    }
+
+    fn start_playit_with_sync(self: &Arc<Self>) -> Result<(Option<String>, Option<String>, String), String> {
+        let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+        let srv_cfg = self.sixm_mgr.load_server_config();
+        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+        let weak = Arc::downgrade(self);
+        let on_ready: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |discovered| {
+            if let Some(app) = weak.upgrade() {
+                let _ = app.apply_public_addr_and_sync(&discovered, true);
+                (app.emit)("toast", json!(format!("Playit 公网地址已自动生效：{discovered}")));
+                (app.emit)("stateSync", app.build_web_app_state());
+            }
+        });
+        let (claim, addr, status) = self.sixm_tunnel.start_playit(
+            port,
+            Some(&proxy),
+            Some(self.emit.clone()),
+            Some(on_ready),
+        )?;
+        if let Some(ref c) = claim {
+            *self.last_claim_url.lock().unwrap() = c.clone();
+            let _ = set_clipboard_text(c);
+        }
+        if let Some(ref a) = addr {
+            let _ = self.apply_public_addr_and_sync(a, true);
+        }
+        Ok((claim, addr, status))
     }
 
     pub fn execute_command(self: &Arc<Self>, cmd: &str, p: &Value) -> Result<Value, String> {
@@ -958,6 +988,35 @@ impl AppCore {
                 }
                 let name = get_str("name", "LarpCity SixM Private Server");
                 let is_pub = get_bool("isPublic", false);
+                let pwd = get_str("password", "")
+                    .chars()
+                    .filter(|c| *c != '\r' && *c != '\n')
+                    .collect::<String>()
+                    .trim()
+                    .to_string();
+                let use_playit = if p.get("usePlayit").is_some() {
+                    get_bool("usePlayit", false)
+                } else {
+                    self.cfg.lock().unwrap().playit_auto_start
+                };
+
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.room_password = pwd.clone();
+                    cfg.playit_auto_start = use_playit;
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+
+                let pwd_active = self.sixm_mgr.sync_room_password_resource(&pwd)?;
+
+                let mut playit_note = String::new();
+                if use_playit && !self.sixm_tunnel.is_running() {
+                    match self.start_playit_with_sync() {
+                        Ok((_, _, st)) => playit_note = format!(" | {st}"),
+                        Err(e) => playit_note = format!(" | 穿透启动提示：{e}"),
+                    }
+                }
+
                 let mut srv_cfg = self.sixm_mgr.load_server_config();
                 srv_cfg.list_name = name;
                 srv_cfg.public_listing = is_pub;
@@ -983,12 +1042,13 @@ impl AppCore {
                 };
                 self.sixm_bridge.update_local_server(running, &srv_cfg, &handle.fingerprint(), &get_primary_lan_ipv4());
                 *self.server_handle.lock().unwrap() = Some(handle);
+                let pwd_tag = if pwd_active { "（已开启密码保护）" } else { "" };
                 Ok(json!({
                     "ok": running,
                     "running": running,
                     "joinCode": join_code,
                     "state": self.build_web_app_state(),
-                    "msg": "私服启动指令已下发"
+                    "msg": format!("私服已启动{pwd_tag}{playit_note}")
                 }))
             }
 
@@ -1097,8 +1157,19 @@ impl AppCore {
                     } else {
                         srv_cfg.list_name.trim()
                     };
+                    let pwd = self.cfg.lock().unwrap().room_password.trim().to_string();
+                    let pwd_line = if pwd.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n房间密码：{pwd}")
+                    };
+                    let pwd_step = if pwd.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\n3. 进房后按 T 或 HOME 输入密码解锁：/pass {pwd}")
+                    };
                     format!(
-                        "【LarpCity GTA6 联机邀请】\n房间名称：{rname}\n联机地址：{addr}\n直连指令：\n{cmd_txt}\n\n加入方法：\n1. 打开 LarpCity 启动器 →「联机」→ 顶部输入框点「粘贴」→「进入房间」（无需梯子直连）；\n2. 或进游戏后按 HOME 打开控制台，Ctrl+V 粘贴上方指令回车即可。"
+                        "【LarpCity GTA6 联机邀请】\n房间名称：{rname}\n联机地址：{addr}{pwd_line}\n直连指令：\n{cmd_txt}\n\n加入方法：\n1. 打开 LarpCity 启动器 →「联机」→ 顶部输入框点「粘贴」→「进入房间」（无需梯子直连）；\n2. 或进游戏后按 HOME 打开控制台，Ctrl+V 粘贴上方指令回车即可。{pwd_step}"
                     )
                 };
                 set_clipboard_text(&text)?;
@@ -1146,6 +1217,48 @@ impl AppCore {
                 Ok(json!({ "ok": true, "report": report, "summary": summary }))
             }
 
+            "mp.setPlayitSwitch" => {
+                let enabled = get_bool("enabled", false);
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.playit_auto_start = enabled;
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                if !enabled {
+                    self.sixm_tunnel.stop_playit();
+                    return Ok(json!({
+                        "ok": true,
+                        "playitRunning": false,
+                        "state": self.build_web_app_state(),
+                        "msg": "已关闭 Playit 公网穿透"
+                    }));
+                }
+                if self.sixm_tunnel.is_running() {
+                    let addr = self.sixm_tunnel.last_tunnel_address();
+                    let msg = if addr.is_empty() {
+                        "Playit 穿透已处于开启状态".to_string()
+                    } else {
+                        format!("Playit 穿透在线：{addr}")
+                    };
+                    return Ok(json!({
+                        "ok": true,
+                        "playitRunning": true,
+                        "publicAddr": addr,
+                        "state": self.build_web_app_state(),
+                        "msg": msg
+                    }));
+                }
+                let (claim, addr, status) = self.start_playit_with_sync()?;
+                Ok(json!({
+                    "ok": self.sixm_tunnel.is_running(),
+                    "playitRunning": self.sixm_tunnel.is_running(),
+                    "publicAddr": addr.unwrap_or_default(),
+                    "claimUrl": claim.unwrap_or_default(),
+                    "state": self.build_web_app_state(),
+                    "msg": status
+                }))
+            }
+
             "mp.startPlayit" => {
                 if self.sixm_tunnel.is_running() {
                     self.sixm_tunnel.stop_playit();
@@ -1156,30 +1269,7 @@ impl AppCore {
                         "msg": "已停止 Playit 穿透隧道"
                     }));
                 }
-                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
-                let srv_cfg = self.sixm_mgr.load_server_config();
-                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
-                let weak = Arc::downgrade(self);
-                let on_ready: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |discovered| {
-                    if let Some(app) = weak.upgrade() {
-                        let _ = app.apply_public_addr_and_sync(&discovered, true);
-                        (app.emit)("toast", json!(format!("Playit 公网地址已自动生效：{discovered}")));
-                        (app.emit)("stateSync", app.build_web_app_state());
-                    }
-                });
-                let (claim, addr, status) = self.sixm_tunnel.start_playit(
-                    port,
-                    Some(&proxy),
-                    Some(self.emit.clone()),
-                    Some(on_ready),
-                )?;
-                if let Some(ref c) = claim {
-                    *self.last_claim_url.lock().unwrap() = c.clone();
-                    let _ = set_clipboard_text(c);
-                }
-                if let Some(ref a) = addr {
-                    let _ = self.apply_public_addr_and_sync(a, true);
-                }
+                let (claim, addr, status) = self.start_playit_with_sync()?;
                 Ok(json!({
                     "ok": self.sixm_tunnel.is_running(),
                     "playitRunning": self.sixm_tunnel.is_running(),
