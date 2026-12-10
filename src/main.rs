@@ -27,7 +27,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
 use tao::window::WindowBuilder;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
@@ -36,9 +36,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, ReleaseCapture, UnregisterHotKey, MOD_ALT, VK_F12,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GetWindowRect, SendMessageW, SetWindowLongPtrW, GWLP_WNDPROC,
-    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    WM_HOTKEY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GetCursorPos, GetWindowRect, SendMessageW, SetWindowLongPtrW,
+    GWLP_WNDPROC, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
+    HTTOPLEFT, HTTOPRIGHT, WM_HOTKEY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WNDPROC,
 };
 use wry::{http::Response, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
@@ -140,6 +140,14 @@ fn write_report_file(out_path: Option<&str>, text: &str) {
     } else {
         print!("{text}");
     }
+}
+
+fn cursor_lparam() -> LPARAM {
+    let mut pt = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut pt) };
+    let x = (pt.x as i16) as u16 as isize;
+    let y = (pt.y as i16) as u16 as isize;
+    LPARAM((y << 16) | (x & 0xFFFF))
 }
 
 fn main() {
@@ -310,12 +318,15 @@ fn main() {
                     }
                 }
                 HostAction::DragWindow => {
-                    let _ = window.drag_window();
+                    unsafe {
+                        let _ = ReleaseCapture();
+                        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(cursor_lparam()));
+                    }
                 }
                 HostAction::ResizeWindow(hit_test) => {
                     unsafe {
                         let _ = ReleaseCapture();
-                        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(hit_test as usize)), Some(LPARAM(0)));
+                        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(hit_test as usize)), Some(cursor_lparam()));
                     }
                 }
                 HostAction::MinimizeWindow => {

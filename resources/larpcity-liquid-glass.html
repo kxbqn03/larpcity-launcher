@@ -1434,7 +1434,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.0</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.1</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1938,15 +1938,35 @@
     el._t = setTimeout(() => el.classList.remove("show"), 2600);
   }
 
-  // Desktop Frameless Window Dragging & Controls
+  // Desktop Frameless Window Dragging (edges, topbar, card headers & blank wallpaper) & Controls
   if (isDesktop) {
-    $(".topbar").addEventListener("mousedown", (e) => {
-      if (e.button !== 0 || e.target.closest("button, input, select, .nav-capsule, .top-actions")) return;
+    const interactiveSel = "button, a, input, select, textarea, label, [role='button'], .nav-capsule, .top-actions, .sub-seg, .pill-filter, .quiet-btn, .cta-pearl, .win-resize, .srv-console, pre, code";
+    document.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || recordingKeyId) return;
+      const t = e.target;
+      if (!t || t.closest(".win-resize")) return;
+      if (t.closest(".topbar")) {
+        if (t.closest(interactiveSel)) return;
+        e.preventDefault();
+        hostCall("window.drag");
+        return;
+      }
+      if (t.closest(".card-head")) {
+        if (t.closest(interactiveSel)) return;
+        e.preventDefault();
+        hostCall("window.drag");
+        return;
+      }
+      if (t.closest(`${interactiveSel}, .lg-card, .hero-actions, .slide-dots, .telemetry-dock, .drawer, .sheet, .osd-preview`)) return;
+      e.preventDefault();
       hostCall("window.drag");
     });
-    $(".topbar").addEventListener("dblclick", (e) => {
-      if (e.target.closest("button, input, select, .nav-capsule, .top-actions")) return;
-      hostCall("window.max");
+    document.addEventListener("dblclick", (e) => {
+      const t = e.target;
+      if (!t || t.closest(".win-resize") || t.closest(interactiveSel)) return;
+      if (t.closest(".topbar") || e.clientY <= 36) {
+        hostCall("window.max");
+      }
     });
     $("#btnWinMin").onclick = () => hostCall("window.min");
     $("#btnWinMax").onclick = () => hostCall("window.max");
@@ -2457,7 +2477,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.0");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.1");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -3060,7 +3080,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.0";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.1";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;
