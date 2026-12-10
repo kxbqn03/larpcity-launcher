@@ -1,0 +1,3216 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-reduced-transparency="false">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LarpCity · Grand Theft Auto VI</title>
+<style>
+  :root {
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-mono: "SF Mono", "Cascadia Mono", "Consolas", monospace;
+    --ease-spring: cubic-bezier(0.22, 1.16, 0.36, 1);
+    --ease-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+
+    /* Luxury Monochrome Optical Liquid Glass Tokens (Dark Cinema) */
+    --bg-canvas: #090A0E;
+    --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
+    --glass-fill-chrome: linear-gradient(160deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
+    --glass-fill-hover: linear-gradient(155deg, rgba(255, 255, 255, 0.21) 0%, rgba(255, 255, 255, 0.10) 100%);
+    --glass-smoke: rgba(14, 15, 20, 0.36);
+    --glass-well: rgba(10, 11, 16, 0.48);
+    --glass-input: rgba(10, 11, 16, 0.56);
+
+    --glass-border: rgba(255, 255, 255, 0.22);
+    --glass-border-soft: rgba(255, 255, 255, 0.11);
+    --spec-top: rgba(255, 255, 255, 0.44);
+    --spec-bottom: rgba(255, 255, 255, 0.08);
+    --glass-glint: rgba(255, 255, 255, 0.16);
+    --glass-blur: blur(36px) saturate(185%) brightness(1.06);
+    --glass-shadow: 0 24px 64px rgba(0, 0, 0, 0.44), 0 4px 18px rgba(0, 0, 0, 0.24);
+
+    --ink: #FFFFFF;
+    --ink-soft: rgba(255, 255, 255, 0.78);
+    --ink-muted: rgba(255, 255, 255, 0.52);
+
+    --cta-bg: #FFFFFF;
+    --cta-ink: #0B0C10;
+    --cta-shadow: 0 12px 34px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+    --dot-ready: #30D158;
+    --dot-warn: #FF453A;
+    --seg-thumb: rgba(255, 255, 255, 0.20);
+    --scrim-view: rgba(8, 9, 13, 0.46);
+  }
+
+  html[data-theme="light"] {
+    --bg-canvas: #EDEFF4;
+    --glass-fill: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.50) 100%);
+    --glass-fill-chrome: linear-gradient(160deg, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.56) 100%);
+    --glass-fill-hover: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.66) 100%);
+    --glass-smoke: rgba(255, 255, 255, 0.35);
+    --glass-well: rgba(255, 255, 255, 0.64);
+    --glass-input: rgba(255, 255, 255, 0.82);
+
+    --glass-border: rgba(255, 255, 255, 0.90);
+    --glass-border-soft: rgba(15, 23, 42, 0.09);
+    --spec-top: rgba(255, 255, 255, 0.98);
+    --spec-bottom: rgba(15, 23, 42, 0.05);
+    --glass-glint: rgba(255, 255, 255, 0.65);
+    --glass-blur: blur(36px) saturate(195%) brightness(1.03);
+    --glass-shadow: 0 22px 54px rgba(15, 23, 42, 0.12), 0 4px 14px rgba(15, 23, 42, 0.06);
+
+    --ink: #0B0C10;
+    --ink-soft: rgba(11, 12, 16, 0.74);
+    --ink-muted: rgba(11, 12, 16, 0.50);
+
+    --cta-bg: #0B0C10;
+    --cta-ink: #FFFFFF;
+    --cta-shadow: 0 12px 30px rgba(11, 12, 16, 0.22);
+
+    --dot-ready: #248A3D;
+    --dot-warn: #D70015;
+    --seg-thumb: #FFFFFF;
+    --scrim-view: rgba(242, 244, 248, 0.56);
+  }
+
+  html[data-reduced-transparency="true"] {
+    --glass-fill: #17181E;
+    --glass-fill-chrome: #1B1C23;
+    --glass-fill-hover: #23252E;
+    --glass-smoke: #14151A;
+    --glass-well: #111217;
+    --glass-input: #0D0E12;
+    --glass-blur: none;
+  }
+  html[data-theme="light"][data-reduced-transparency="true"] {
+    --glass-fill: #FFFFFF;
+    --glass-fill-chrome: #FFFFFF;
+    --glass-fill-hover: #F5F6F8;
+    --glass-smoke: #FFFFFF;
+    --glass-well: #F4F5F7;
+    --glass-input: #FFFFFF;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg-canvas);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  button, input, select { font-family: inherit; }
+  input, pre, code { user-select: text; }
+
+  /* Full-Bleed Cinema Backdrop */
+  .cinema-stage {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    background: radial-gradient(1200px 800px at 72% 24%, #40302B 0%, #16171E 55%, #090A0E 100%);
+  }
+  .cinema-photo {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background-size: cover;
+    background-position: center;
+    opacity: 0;
+    transform: scale(1.015);
+    will-change: opacity, transform;
+    transition: opacity 0.85s ease, filter 0.45s var(--ease-smooth), transform 0.7s var(--ease-smooth);
+  }
+  .cinema-photo.prev {
+    opacity: 1;
+    z-index: 0;
+  }
+  .cinema-photo.active {
+    opacity: 1;
+    z-index: 1;
+  }
+  .cinema-stage.is-subview .cinema-photo {
+    filter: blur(26px) saturate(1.25) scale(1.08);
+  }
+  .cinema-vignette {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(180deg, rgba(8, 9, 13, 0.34) 0%, rgba(8, 9, 13, 0.04) 34%, rgba(8, 9, 13, 0.18) 62%, rgba(8, 9, 13, 0.78) 100%),
+      linear-gradient(90deg, rgba(8, 9, 13, 0.56) 0%, rgba(8, 9, 13, 0.14) 50%, rgba(8, 9, 13, 0.18) 100%);
+    transition: background 0.35s ease;
+  }
+  .cinema-stage.is-subview .cinema-vignette {
+    background: var(--scrim-view);
+  }
+  html[data-theme="light"] .cinema-stage:not(.is-subview) .cinema-vignette {
+    /* On Home, keep bottom-left dark cinema contrast when Light Frost isn't obscuring artwork, or lift gently */
+    background:
+      linear-gradient(180deg, rgba(245, 246, 250, 0.45) 0%, rgba(8, 9, 13, 0.02) 32%, rgba(8, 9, 13, 0.25) 66%, rgba(8, 9, 13, 0.72) 100%);
+  }
+
+  /* Optical Liquid Glass Material */
+  .lg-chrome {
+    position: relative;
+    background: var(--glass-smoke);
+    background-image: var(--glass-fill-chrome);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0.5px var(--spec-top),
+      inset 0 -1px 0.5px var(--spec-bottom),
+      var(--glass-shadow);
+  }
+
+  .lg-card {
+    position: relative;
+    background: var(--glass-smoke);
+    background-image: var(--glass-fill);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    border: 1px solid var(--glass-border);
+    border-radius: 26px;
+    box-shadow:
+      inset 0 1px 0.5px var(--spec-top),
+      inset 0 -1px 0.5px var(--spec-bottom),
+      var(--glass-shadow);
+    overflow: hidden;
+  }
+  .lg-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), var(--glass-glint), transparent 58%);
+    opacity: 0.65;
+  }
+  .lg-card > * { position: relative; z-index: 1; }
+
+  .lg-well {
+    background: var(--glass-well);
+    border: 1px solid var(--glass-border-soft);
+    border-radius: 16px;
+  }
+
+  /* Main Shell */
+  .shell {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    padding: 22px 32px 28px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Floating Top Bar */
+  .topbar {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+
+  .wordmark {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    justify-self: start;
+  }
+  .wordmark-name {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .wordmark-ver {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Keep topbar text bright over dark upper sky on Home light mode */
+  .cinema-stage:not(.is-subview) ~ .shell .wordmark-name,
+  html[data-theme="light"] .cinema-stage:not(.is-subview) ~ .shell .home-hero-ink {
+    color: #FFFFFF;
+  }
+  html[data-theme="light"] .cinema-stage:not(.is-subview) ~ .shell .wordmark-ver {
+    color: rgba(11, 12, 16, 0.62);
+  }
+  html[data-theme="light"] .cinema-stage:not(.is-subview) ~ .shell .wordmark-name {
+    color: #0B0C10;
+  }
+
+  /* Center Liquid Glass Navigation Capsule with Sliding Thumb */
+  .nav-capsule {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(5, 78px);
+    padding: 5px;
+    border-radius: 999px;
+    justify-self: center;
+  }
+  .nav-thumb {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    width: 78px;
+    height: calc(100% - 10px);
+    border-radius: 999px;
+    background: var(--seg-thumb);
+    border: 1px solid var(--glass-border-soft);
+    box-shadow: inset 0 1px 0.5px var(--spec-top), 0 4px 14px rgba(0, 0, 0, 0.16);
+    transition: transform 0.34s var(--ease-spring);
+    pointer-events: none;
+  }
+  .nav-tab {
+    position: relative;
+    z-index: 1;
+    height: 34px;
+    border: none;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 999px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: color 0.18s ease;
+  }
+  .nav-tab:hover { color: var(--ink); }
+  .nav-tab.active { color: var(--ink); }
+  .tiny-badge-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--dot-ready);
+  }
+
+  .top-actions {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .icon-pill {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+    cursor: pointer;
+    transition: transform 0.2s var(--ease-spring), background-image 0.2s ease;
+  }
+  .icon-pill:hover { background-image: var(--glass-fill-hover); transform: translateY(-1px); }
+  .icon-pill:active { transform: scale(0.94); }
+  .icon-pill.is-on { box-shadow: inset 0 1px 0.5px var(--spec-top), 0 0 0 1.5px var(--ink), var(--glass-shadow); }
+
+  /* Focus ring */
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  /* Views */
+  .views {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+  .view {
+    position: absolute;
+    inset: 0;
+    display: none;
+    opacity: 0;
+  }
+  .view.active {
+    display: flex;
+    opacity: 1;
+    animation: fadeSlide 0.22s var(--ease-smooth) forwards;
+  }
+  html.booting .view.active { animation: none; }
+  @keyframes fadeSlide {
+    from { opacity: 0.92; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* VIEW 1: CINEMATIC HOME */
+  .home-layout {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 32px;
+    padding-bottom: 10px;
+  }
+  .home-hero {
+    max-width: 620px;
+    color: #FFFFFF;
+  }
+  .hero-eyebrow {
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.72);
+    margin-bottom: 8px;
+  }
+  .hero-title {
+    margin: 0 0 10px;
+    font-size: 52px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.04;
+    text-shadow: 0 6px 28px rgba(0, 0, 0, 0.36);
+  }
+  .hero-auto-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.86);
+    margin-bottom: 24px;
+  }
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--dot-ready);
+    box-shadow: 0 0 10px var(--dot-ready);
+    flex-shrink: 0;
+  }
+
+  .hero-cta-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* Pure Pearl CTA */
+  .cta-pearl {
+    height: 48px;
+    padding: 0 26px;
+    border-radius: 999px;
+    border: none;
+    background: var(--cta-bg);
+    color: var(--cta-ink);
+    font-size: 14.5px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    cursor: pointer;
+    box-shadow: var(--cta-shadow);
+    transition: transform 0.2s var(--ease-spring), opacity 0.18s ease;
+    white-space: nowrap;
+  }
+  .cta-pearl:hover { transform: translateY(-1.5px) scale(1.01); }
+  .cta-pearl:active { transform: scale(0.96); }
+  .cta-pearl.sm { height: 36px; padding: 0 18px; font-size: 12.5px; }
+
+  /* Always bright-pearl on cinematic photo home */
+  #view-home .cta-pearl {
+    background: #FFFFFF;
+    color: #0B0C10;
+  }
+
+  /* Mode Switch Capsule */
+  .mode-capsule {
+    position: relative;
+    height: 48px;
+    padding: 4px;
+    border-radius: 999px;
+    display: inline-grid;
+    grid-template-columns: 74px 74px;
+    align-items: center;
+  }
+  .mode-thumb {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 74px;
+    height: 38px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    transition: transform 0.28s var(--ease-spring);
+    pointer-events: none;
+  }
+  .mode-btn {
+    position: relative;
+    z-index: 1;
+    height: 38px;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mode-btn.active { color: #FFFFFF; }
+
+  .circle-action {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    color: #FFFFFF;
+    cursor: pointer;
+    transition: transform 0.2s var(--ease-spring);
+  }
+  .circle-action:hover { transform: translateY(-1px); }
+  .circle-action:active { transform: scale(0.95); }
+
+  /* Bottom-Right Minimal Telemetry & Dots */
+  .home-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 12px;
+  }
+  .telemetry-pill {
+    border-radius: 999px;
+    padding: 10px 18px;
+    display: inline-flex;
+    align-items: center;
+    gap: 18px;
+    font-variant-numeric: tabular-nums;
+    color: #FFFFFF;
+    background: rgba(14, 15, 20, 0.34);
+    background-image: linear-gradient(155deg, rgba(255,255,255,0.16), rgba(255,255,255,0.06));
+    backdrop-filter: blur(32px) saturate(180%);
+    -webkit-backdrop-filter: blur(32px) saturate(180%);
+    border: 1px solid rgba(255,255,255,0.24);
+    box-shadow: inset 0 1px 0.5px rgba(255,255,255,0.44), 0 16px 40px rgba(0,0,0,0.34);
+  }
+  .t-stat { display: flex; align-items: baseline; gap: 5px; }
+  .t-val { font-size: 14px; font-weight: 700; }
+  .t-lbl { font-size: 11px; color: rgba(255, 255, 255, 0.62); }
+  .t-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.18); }
+
+  .slide-dots {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .slide-dot {
+    box-sizing: content-box;
+    width: 6px;
+    height: 4px;
+    padding: 10px 4px;
+    border: none;
+    border-radius: 999px;
+    background-color: rgba(255, 255, 255, 0.38);
+    background-clip: content-box;
+    cursor: pointer;
+    transition: width 0.28s var(--ease-spring), background-color 0.2s ease;
+  }
+  .slide-dot.active {
+    width: 22px;
+    background-color: #FFFFFF;
+  }
+
+  /* SUB-VIEWS: Centered visionOS Spatial Panels */
+  .subview-wrap {
+    width: min(940px, 100%);
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .card-pad { padding: 20px 22px; }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .card-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+  .card-meta { font-size: 12px; color: var(--ink-muted); }
+
+  .glass-input {
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 14px;
+    border: 1px solid var(--glass-border-soft);
+    background: var(--glass-input);
+    color: var(--ink);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.18s ease;
+  }
+  .glass-input::placeholder { color: var(--ink-muted); }
+  .glass-input:focus { border-color: var(--glass-border); }
+
+  .quiet-btn {
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-shadow: inset 0 1px 0.5px var(--spec-top);
+    transition: background 0.18s ease, transform 0.18s var(--ease-spring);
+    white-space: nowrap;
+  }
+  html[data-theme="light"] .quiet-btn { background: rgba(15, 23, 42, 0.05); }
+  .quiet-btn:hover { background: rgba(255, 255, 255, 0.16); transform: translateY(-1px); }
+  html[data-theme="light"] .quiet-btn:hover { background: rgba(15, 23, 42, 0.09); }
+  .quiet-btn:active { transform: scale(0.96); }
+
+  .item-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 14px;
+    border-radius: 16px;
+    background: var(--glass-well);
+    border: 1px solid var(--glass-border-soft);
+  }
+  .item-title { font-size: 13px; font-weight: 600; }
+  .item-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* Apple Switch */
+  .apple-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .apple-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .sw-track {
+    width: 42px;
+    height: 24px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.36);
+    position: relative;
+    transition: background 0.22s ease;
+    flex-shrink: 0;
+  }
+  .sw-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    transition: transform 0.24s var(--ease-spring);
+  }
+  .apple-switch input:checked + .sw-track { background: var(--dot-ready); }
+  .apple-switch input:checked + .sw-track .sw-thumb { transform: translateX(18px); }
+
+  /* Progress */
+  .prog-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.26);
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--ink);
+    transition: width 0.25s var(--ease-smooth);
+  }
+
+  /* Slide-over Settings & Logs Drawer */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.26s ease;
+  }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .drawer {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: 400px;
+    max-width: calc(100vw - 32px);
+    z-index: 50;
+    border-radius: 28px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    transform: translateX(calc(100% + 28px));
+    transition: transform 0.36s var(--ease-spring);
+    overflow-y: auto;
+  }
+  .drawer.open { transform: translateX(0); }
+
+  .log-well {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--ink-soft);
+    padding: 12px;
+    margin: 0;
+    height: 160px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+  }
+
+  /* Minimal Monochrome Floating OSD Preview */
+  .osd-pill {
+    position: fixed;
+    top: 78px;
+    right: 32px;
+    z-index: 35;
+    border-radius: 999px;
+    padding: 9px 16px;
+    display: none;
+    align-items: center;
+    gap: 14px;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: grab;
+  }
+  .osd-pill.visible { display: flex; }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    top: 78px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-10px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 60;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: all 0.26s var(--ease-spring);
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-thumb { background: rgba(128, 128, 138, 0.34); border-radius: 999px; }
+
+  /* Config Hub (优化配置 / 动态配置 / 键盘映射) */
+  .sub-seg {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(3, 88px);
+    padding: 4px;
+    border-radius: 999px;
+  }
+  .sub-thumb {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 88px;
+    height: calc(100% - 8px);
+    border-radius: 999px;
+    background: var(--seg-thumb);
+    border: 1px solid var(--glass-border-soft);
+    box-shadow: inset 0 1px 0.5px var(--spec-top), 0 3px 10px rgba(0, 0, 0, 0.14);
+    transition: transform 0.32s var(--ease-spring);
+    pointer-events: none;
+  }
+  .sub-seg-btn {
+    position: relative;
+    z-index: 1;
+    height: 30px;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 999px;
+    transition: color 0.18s ease;
+  }
+  .sub-seg-btn.active { color: var(--ink); }
+
+  .cfg-panel { display: none; flex-direction: column; gap: 14px; }
+  .cfg-panel.active { display: flex; }
+
+  .hw-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 16px;
+    flex-wrap: wrap;
+  }
+  .opt-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .opt-card {
+    padding: 14px 16px;
+    border-radius: 18px;
+    background: var(--glass-well);
+    border: 1px solid var(--glass-border-soft);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .opt-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .opt-label { font-size: 13px; font-weight: 600; }
+  .opt-hint { font-size: 11px; color: var(--ink-muted); font-family: var(--font-mono); }
+
+  .opt-seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.14);
+    border: 1px solid var(--glass-border-soft);
+  }
+  .opt-seg-btn {
+    height: 28px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .opt-seg-btn.active {
+    background: var(--seg-thumb);
+    color: var(--ink);
+    box-shadow: inset 0 1px 0.5px var(--spec-top), 0 2px 8px rgba(0, 0, 0, 0.16);
+  }
+
+  .cfg-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pill-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--glass-well);
+    border: 1px solid var(--glass-border-soft);
+  }
+  .pill-filter-btn {
+    height: 28px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .pill-filter-btn.active {
+    background: var(--seg-thumb);
+    color: var(--ink);
+  }
+
+  .cfg-scroll {
+    max-height: 344px;
+    overflow-y: auto;
+    padding-right: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .cfg-row-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .info-dot {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--glass-border-soft);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink-muted);
+    font-size: 11px;
+    font-weight: 700;
+    font-style: italic;
+    font-family: Georgia, serif;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+    flex-shrink: 0;
+  }
+  html[data-theme="light"] .info-dot { background: rgba(15, 23, 42, 0.05); }
+  .info-dot:hover { color: var(--ink); border-color: var(--glass-border); background: rgba(255, 255, 255, 0.14); }
+
+  .inline-edit-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .inline-val-input {
+    width: 110px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    text-align: right;
+  }
+  .mini-seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.16);
+    border: 1px solid var(--glass-border-soft);
+    gap: 2px;
+  }
+  .mini-seg button {
+    height: 24px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini-seg button.active {
+    background: var(--seg-thumb);
+    color: var(--ink);
+  }
+
+  .keycap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 68px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 9px;
+    border: 1px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0.5px var(--spec-top), 0 2px 6px rgba(0, 0, 0, 0.2);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  html[data-theme="light"] .keycap { background: rgba(255, 255, 255, 0.85); }
+  .key-rec-btn.listening {
+    border-color: var(--ink);
+    background: var(--cta-bg);
+    color: var(--cta-ink);
+  }
+
+  .slider-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    padding: 12px 16px;
+    border-radius: 16px;
+  }
+  .slider-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .range-input {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 120px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(128, 128, 138, 0.36);
+    outline: none;
+    cursor: pointer;
+  }
+  .range-input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+  }
+
+  /* Monochrome Glass Detail Sheet Modal */
+  .sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(0, 0, 0, 0.38);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .sheet-backdrop.open { display: flex; }
+  .glass-sheet {
+    width: min(460px, 100%);
+    border-radius: 26px;
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* Xbox Button Pill Tag & Desktop Window Controls */
+  .xbox-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border-soft);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--ink-soft);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    flex-shrink: 0;
+  }
+  html[data-theme="light"] .xbox-tag { background: rgba(15, 23, 42, 0.06); }
+
+  .win-controls {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    margin-left: 6px;
+    padding-left: 10px;
+    border-left: 1px solid var(--glass-border-soft);
+  }
+  html.is-desktop .win-controls { display: inline-flex; }
+  .win-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    color: var(--ink-soft);
+    transition: transform 0.16s var(--ease-spring), background 0.16s ease, color 0.16s ease;
+  }
+  .win-btn:hover { color: var(--ink); transform: translateY(-1px); }
+  .win-btn.close-btn:hover { background: rgba(255, 69, 58, 0.24); color: #FFFFFF; }
+
+  .adv-panel {
+    display: none;
+    padding: 12px 14px;
+    border-radius: 16px;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .adv-panel.open { display: flex; }
+  .adv-switches {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 14px;
+  }
+  .adv-num-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .adv-num-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .adv-num-cell label { font-size: 11px; color: var(--ink-muted); }
+  .adv-num-cell input {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 9px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    width: 100%;
+  }
+
+  .key-add-btn,
+  .key-clr-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid var(--glass-border-soft);
+    background: transparent;
+    color: var(--ink-muted);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+  .key-add-btn:hover,
+  .key-clr-btn:hover { color: var(--ink); border-color: var(--glass-border); }
+  .key-add-btn.listening {
+    border-color: var(--ink);
+    background: var(--cta-bg);
+    color: var(--cta-ink);
+  }
+  .srv-console {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+  }
+  .srv-console.open { display: flex; }
+  .srv-console-pre {
+    margin: 0;
+    max-height: 112px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.48;
+    color: var(--ink-soft);
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  .glass-select {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 12px;
+    border: 1px solid var(--glass-border-soft);
+    background: var(--glass-input);
+    color: var(--ink);
+    font-size: 12px;
+    font-family: var(--font-sans);
+    outline: none;
+  }
+
+  .clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.48;
+  }
+  #sheetDesc {
+    max-height: 360px;
+    overflow-y: auto;
+  }
+  .win-resize {
+    position: fixed;
+    z-index: 9999;
+    display: none;
+  }
+  html.is-desktop .win-resize { display: block; }
+  .win-resize[data-dir="n"]  { top: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+  .win-resize[data-dir="s"]  { bottom: 0; left: 12px; right: 12px; height: 6px; cursor: ns-resize; }
+  .win-resize[data-dir="w"]  { left: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+  .win-resize[data-dir="e"]  { right: 0; top: 12px; bottom: 12px; width: 6px; cursor: ew-resize; }
+  .win-resize[data-dir="nw"] { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+  .win-resize[data-dir="ne"] { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+  .win-resize[data-dir="sw"] { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+  .win-resize[data-dir="se"] { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+  @media (max-width: 860px) {
+    .grid-2, .opt-grid, .slider-bar, .adv-switches, .adv-num-grid { grid-template-columns: 1fr; }
+    .home-layout { flex-direction: column; align-items: flex-start; justify-content: flex-end; }
+    .home-right { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+  <!-- Full-bleed Cinema Stage -->
+  <div id="cinemaStage" class="cinema-stage">
+    <div id="cinemaPhotoA" class="cinema-photo active"></div>
+    <div id="cinemaPhotoB" class="cinema-photo"></div>
+    <div class="cinema-vignette"></div>
+  </div>
+
+  <!-- Main Interface -->
+  <div class="shell">
+    <!-- Top Floating Liquid Chrome -->
+    <header class="topbar">
+      <div class="wordmark">
+        <span class="wordmark-name">LarpCity</span>
+        <span class="wordmark-ver">v1.3.1</span>
+      </div>
+
+      <nav class="nav-capsule lg-chrome" aria-label="主导航">
+        <div id="navThumb" class="nav-thumb"></div>
+        <button class="nav-tab active" data-view="home" data-idx="0">主页</button>
+        <button class="nav-tab" data-view="multiplayer" data-idx="1">联机</button>
+        <button class="nav-tab" data-view="saves" data-idx="2">存档</button>
+        <button class="nav-tab" data-view="updates" data-idx="3">更新 <span id="updBadgeDot" class="tiny-badge-dot" style="display:none;" title="有可用更新"></span></button>
+        <button class="nav-tab" data-view="config" data-idx="4">配置</button>
+      </nav>
+
+      <div class="top-actions">
+        <button id="btnOsd" class="icon-pill lg-chrome" aria-label="切换性能浮窗预览" title="性能浮窗 (Alt+F12)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        </button>
+        <button id="btnDrawer" class="icon-pill lg-chrome" aria-label="打开高级设置与日志" title="高级与日志">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.74 0-1.25.4-1.51 1z"/></svg>
+        </button>
+        <div class="win-controls" aria-label="窗口控制">
+          <button id="btnWinMin" class="win-btn lg-chrome" aria-label="最小化" title="最小化">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button id="btnWinMax" class="win-btn lg-chrome" aria-label="最大化或还原" title="最大化 / 还原">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="4" y="4" width="16" height="16" rx="2.5"/></svg>
+          </button>
+          <button id="btnWinClose" class="win-btn close-btn lg-chrome" aria-label="关闭窗口" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Views Stage -->
+    <main class="views">
+
+      <!-- 1. HOME -->
+      <section id="view-home" class="view active">
+        <div class="home-layout">
+          <div class="home-hero">
+            <div class="hero-eyebrow">GRAND THEFT AUTO VI</div>
+            <h1 class="hero-title">罪恶都市</h1>
+            <div class="hero-auto-line">
+              <span class="status-dot"></span>
+              <span id="heroAutoText">已自动适配本机 · RX 6750 GRE 10GB · 智能 60 FPS 无撕裂</span>
+            </div>
+
+            <div class="hero-cta-row">
+              <button id="btnLaunch" class="cta-pearl">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                <span id="launchText">开始游戏</span>
+              </button>
+
+              <div class="mode-capsule lg-chrome" role="group" aria-label="游戏模式">
+                <div id="modeThumb" class="mode-thumb" style="transform:translateX(74px);"></div>
+                <button id="modeSolo" class="mode-btn">单人</button>
+                <button id="modeOnline" class="mode-btn active">联机</button>
+              </div>
+
+              <button id="btnPrewarm" class="circle-action lg-chrome" aria-label="预编译着色器管线" title="单人纯净预编译管线">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="home-right">
+            <div class="telemetry-pill">
+              <div class="t-stat"><span class="t-val" id="statTemp">53°C</span><span class="t-lbl">核心</span></div>
+              <div class="t-sep"></div>
+              <div class="t-stat"><span class="t-val" id="statVram">6.1G</span><span class="t-lbl">显存</span></div>
+              <div class="t-sep"></div>
+              <div class="t-stat"><span class="t-val" id="statCache">99.9%</span><span class="t-lbl">缓存</span></div>
+            </div>
+
+            <div class="slide-dots" aria-label="背景海报切换">
+              <button class="slide-dot active" data-slide="0" aria-label="海报 1"></button>
+              <button class="slide-dot" data-slide="1" aria-label="海报 2"></button>
+              <button class="slide-dot" data-slide="2" aria-label="海报 3"></button>
+              <button class="slide-dot" data-slide="3" aria-label="海报 4"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. MULTIPLAYER -->
+      <section id="view-multiplayer" class="view">
+        <div class="subview-wrap">
+          <div class="lg-card card-pad" style="padding:12px 16px;display:flex;align-items:center;gap:10px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-muted);flex-shrink:0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="inpRoomJoin" aria-label="粘贴房号或 IP 端口" class="glass-input" style="flex:1;background:transparent;border:none;height:34px;padding:0;" placeholder="粘贴房号、IP:端口 或 connect / join 指令直接加入..." />
+            <button id="btnPasteRoom" class="quiet-btn">粘贴</button>
+            <button id="btnJoinDirect" class="cta-pearl sm">进入房间</button>
+          </div>
+
+          <div class="grid-2">
+            <div class="lg-card card-pad">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">房间列表</div>
+                  <div class="card-meta" id="mpBridgeMeta">免 VPN 本地桥接 · 自动兼容直连</div>
+                </div>
+                <button id="btnRefreshRooms" class="quiet-btn">刷新</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+                <input id="inpPlayerName" aria-label="联机玩家昵称" class="glass-input" placeholder="联机昵称 (默认 Player)" style="flex:1;height:30px;font-size:12px;" />
+                <button id="btnSavePlayerName" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">保存昵称</button>
+              </div>
+              <div id="roomList" class="item-list cfg-scroll" style="max-height:186px;"></div>
+              <div id="mpHotkeyHint" style="margin-top:12px;font-size:11.5px;color:var(--ink-muted);">
+                已自动配置零冲突热键：INSERT 选服 · HOME 控制台 · K 搭车（可在配置 → 键盘映射修改）
+              </div>
+            </div>
+
+            <div class="lg-card card-pad" style="display:flex;flex-direction:column;justify-content:space-between;">
+              <div>
+                <div class="card-head">
+                  <div>
+                    <div class="card-title">创建房间</div>
+                    <div class="card-meta" id="hostStatusMeta">未启动 · 自动穿透准备就绪</div>
+                  </div>
+                  <span class="status-dot" id="hostDot" style="background:var(--ink-muted);box-shadow:none;"></span>
+                </div>
+
+                <div style="display:flex;flex-direction:column;gap:10px;">
+                  <input id="inpHostName" aria-label="房间名称" class="glass-input" value="罪恶都市好友房" />
+                  <label class="apple-switch">
+                    <input id="chkPublicHost" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                    <span>公网可见（自动激活代理上报与 UDP 穿透）</span>
+                  </label>
+                  <div id="hostResultWell" class="lg-well" style="padding:10px 12px;display:none;">
+                    <div style="font-size:11px;color:var(--ink-muted);margin-bottom:4px;">公网直连房号 / 证书指纹</div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <code id="hostJoinCode" style="font-family:var(--font-mono);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">neon-vice.tun.ply.gg:50538</code>
+                      <button id="btnCopyHostCode" class="quiet-btn" style="height:26px;padding:0 10px;font-size:11px;">复制</button>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button id="btnMpDiag" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">公网诊断/UPnP</button>
+                    <button id="btnMpPlayit" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">公网穿透(Playit)</button>
+                    <button id="btnMpFirewall" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">放行端口</button>
+                    <button id="btnMpCopyIpv6" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">免VPN(IPv6)</button>
+                    <button id="btnToggleSrvConsole" class="quiet-btn" style="height:30px;padding:0 11px;font-size:11.5px;">控制台</button>
+                  </div>
+                  <div id="srvConsoleBox" class="lg-well srv-console">
+                    <pre id="srvConsolePre" class="srv-console-pre">[SixM] 私服控制台就绪，等待启动房间...</pre>
+                    <div style="display:flex;gap:6px;">
+                      <input id="inpSrvCmd" aria-label="发送服务端指令" class="glass-input" placeholder="输入指令 (如 status / say hi / restart)..." style="flex:1;height:28px;font-size:11.5px;font-family:var(--font-mono);" />
+                      <button id="btnSendSrvCmd" class="quiet-btn" style="height:28px;padding:0 11px;font-size:11px;">发送</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:10px;margin-top:14px;">
+                <button id="btnStartHost" class="cta-pearl sm" style="flex:1;">一键开房</button>
+                <button id="btnStopHost" class="quiet-btn" style="display:none;">停止房间</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. SAVES -->
+      <section id="view-saves" class="view">
+        <div class="subview-wrap" style="max-width:780px;">
+          <div class="lg-card card-pad">
+            <div class="card-head" style="gap:10px;flex-wrap:wrap;">
+              <div>
+                <div class="card-title">本地存档与隔离快照</div>
+                <div class="card-meta" id="savesMeta">版本升级与运行库切换自动隔离保护，永不覆盖</div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="btnImportSave" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导入存档</button>
+                <button id="btnExportSave" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导出备份</button>
+                <button id="btnOpenSaveDir" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">打开目录</button>
+                <button id="btnBackupNow" class="cta-pearl sm">立即备份</button>
+              </div>
+            </div>
+            <div id="saveList" class="item-list cfg-scroll" style="max-height:330px;">
+              <div class="item-row">
+                <div>
+                  <div class="item-title">SARC0001 · 100% 主线通关存档</div>
+                  <div class="item-sub">主槽位 · 男主全流程完成 · 已安全同步</div>
+                </div>
+                <span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);"><span class="status-dot"></span>使用中</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. UPDATES -->
+      <section id="view-updates" class="view">
+        <div class="subview-wrap" style="max-width:760px;">
+          <div class="lg-card card-pad">
+            <div class="card-head" style="margin-bottom:16px;gap:12px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:14px;">
+                <div class="lg-well" style="width:48px;height:48px;display:grid;place-items:center;border-radius:14px;">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                </div>
+                <div>
+                  <div class="card-title" style="font-size:17px;" id="updHeadline">LarpCity v1.3.1-amd-rc.3 可用</div>
+                  <div class="card-meta" id="updSubline">已自动匹配通道 · 着色器缓存保留检查 · 逐行 SHA-256 校验</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button id="btnCheckUpdNow" class="quiet-btn" style="height:36px;padding:0 13px;font-size:12px;">检查更新</button>
+                <button id="btnUpdateNow" class="cta-pearl sm">立即更新</button>
+                <button id="btnCancelUpdate" class="quiet-btn" style="display:none;height:36px;padding:0 12px;font-size:12px;">取消</button>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+              <select id="selLarpRelease" aria-label="选择 LarpCity 远程版本" class="glass-select" style="flex:1;min-width:220px;"></select>
+              <button id="btnSaveSnap" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">创建本地快照</button>
+              <button id="btnImportUpdZip" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导入本地包</button>
+            </div>
+
+            <div id="updProgBox" style="display:none;margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-soft);margin-bottom:6px;">
+                <span id="updProgLabel">正在通过加速通道下载并校验...</span>
+                <span id="updProgPct" style="font-variant-numeric:tabular-nums;">0%</span>
+              </div>
+              <div class="prog-track"><div id="updProgFill" class="prog-fill"></div></div>
+            </div>
+
+            <div class="item-list">
+              <div class="item-row">
+                <div style="min-width:0;flex:1;">
+                  <div class="item-title" id="updNotesTitle">更新说明 · v1.3.1-amd-rc.3</div>
+                  <div class="item-sub clamp-2" id="updNotesSub">修复 4K 全极高秒退 (#4585)，新增虚拟内存提示；对现有着色器缓存零影响</div>
+                </div>
+                <button id="btnUpdNotesDetail" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">详情</button>
+              </div>
+              <div class="item-row">
+                <div>
+                  <div class="item-title" id="sixmClientVer">SixM 联机组件 · p11.89</div>
+                  <div class="item-sub" id="sixmRemoteSub">更新前自动备份中文防冲突版 mods\sixm\sixm.dll.cn.bak</div>
+                </div>
+                <button id="btnUpdSixm" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;">同步</button>
+              </div>
+              <div class="item-row">
+                <div style="min-width:0;flex:1;">
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.0</div>
+                  <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
+                </div>
+                <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
+              </div>
+              <div class="item-row">
+                <div style="flex:1;min-width:0;">
+                  <div class="item-title" id="snapSummary">本地版本快照</div>
+                  <div style="margin-top:6px;">
+                    <select id="selSnapshot" aria-label="选择本地版本快照" class="glass-select" style="width:100%;height:30px;font-size:11.5px;"></select>
+                  </div>
+                </div>
+                <button id="btnRollback" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;">回滚选中</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. CONFIG HUB: 优化配置 · 动态配置 · 键盘映射 -->
+      <section id="view-config" class="view">
+        <div class="subview-wrap" style="max-width:860px;">
+          <div class="lg-card card-pad">
+            <div class="card-head" style="gap:14px;flex-wrap:nowrap;align-items:center;margin-bottom:18px;">
+              <div style="min-width:0;flex:1;">
+                <div class="card-title" style="font-size:16px;">配置与微调</div>
+                <div class="card-meta" id="cfgSubMeta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">已自动识别本机硬件并应用最稳参数 · 可按需微调</div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;white-space:nowrap;">
+                <div class="sub-seg lg-well" role="tablist" aria-label="配置分区">
+                  <div id="subThumb" class="sub-thumb"></div>
+                  <button class="sub-seg-btn active" data-sub="opt" data-sidx="0">优化配置</button>
+                  <button class="sub-seg-btn" data-sub="dyn" data-sidx="1">动态配置</button>
+                  <button class="sub-seg-btn" data-sub="key" data-sidx="2">键盘映射</button>
+                </div>
+                <button id="btnApplyCfg" class="cta-pearl sm">应用生效</button>
+              </div>
+            </div>
+
+            <!-- 5.1 优化配置 -->
+            <div id="cfg-opt" class="cfg-panel active">
+              <div class="lg-well hw-strip">
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="status-dot"></span>
+                  <div>
+                    <div id="hwStripTitle" style="font-size:12.5px;font-weight:600;">自动检测：AMD Radeon RX 6750 GRE 10GB · Ryzen 5 7500F · 32 GB</div>
+                    <div id="hwStripSub" style="font-size:11px;color:var(--ink-muted);margin-top:2px;">无需手动选卡 · 已匹配本机最优图形通道与虚拟内存规则</div>
+                  </div>
+                </div>
+                <button id="btnResetOpt" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">恢复自动推荐</button>
+              </div>
+
+              <div id="pageFileBanner" class="lg-well hw-strip" style="display:none;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  <span class="status-dot" style="background:#FFD60A;box-shadow:0 0 8px rgba(255,214,10,0.45);"></span>
+                  <div id="pageFileText" style="font-size:11.5px;color:var(--ink-soft);line-height:1.45;">
+                    检测到系统虚拟内存偏低，满显存运行时可能因系统提交上限触发退出；建议由系统管理分页文件或设 ≥16 GB。
+                  </div>
+                </div>
+                <button id="btnOpenVmem" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;flex-shrink:0;">打开虚拟内存设置</button>
+              </div>
+
+              <div class="opt-grid">
+                <div class="opt-card">
+                  <div class="opt-label-row">
+                    <span class="opt-label">性能与温控档位</span>
+                    <span class="opt-hint" id="hintThermal">60fps · 53°C</span>
+                  </div>
+                  <div class="opt-seg" data-opt="thermal">
+                    <button class="opt-seg-btn" data-val="quiet">低温静音</button>
+                    <button class="opt-seg-btn active" data-val="smart">智能 60</button>
+                    <button class="opt-seg-btn" data-val="max">极致性能</button>
+                  </div>
+                </div>
+
+                <div class="opt-card">
+                  <div class="opt-label-row">
+                    <span class="opt-label">显示模式与分辨率</span>
+                    <span class="opt-hint" id="hintDisplay">1920×1080 Full</span>
+                  </div>
+                  <div class="opt-seg" data-opt="display">
+                    <button class="opt-seg-btn" data-val="win1k">1K 窗口</button>
+                    <button class="opt-seg-btn active" data-val="fs1k">1K 全屏</button>
+                    <button class="opt-seg-btn" data-val="2k">2K</button>
+                    <button class="opt-seg-btn" data-val="4k">4K</button>
+                  </div>
+                </div>
+
+                <div class="opt-card">
+                  <div class="opt-label-row">
+                    <span class="opt-label">超分辨率画质</span>
+                    <span class="opt-hint" id="hintUpscale">fsr3 · native</span>
+                  </div>
+                  <div class="opt-seg" data-opt="upscale">
+                    <button class="opt-seg-btn" data-val="native">Native</button>
+                    <button class="opt-seg-btn active" data-val="fsr" id="btnOptUpscaleAuto">FSR 3.1</button>
+                    <button class="opt-seg-btn" data-val="taa">TAA</button>
+                  </div>
+                </div>
+
+                <div class="opt-card">
+                  <div class="opt-label-row">
+                    <span class="opt-label">显存流预算策略</span>
+                    <span class="opt-hint" id="hintVram">满血 (default)</span>
+                  </div>
+                  <div class="opt-seg" data-opt="vram">
+                    <button class="opt-seg-btn" data-val="safe">保守 6G</button>
+                    <button class="opt-seg-btn active" data-val="full">满血释放</button>
+                    <button class="opt-seg-btn" data-val="auto">官方自动</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="opt-grid">
+                <div class="item-row">
+                  <div>
+                    <div class="item-title">自适应帧生成 · 2x 无撕裂补帧</div>
+                    <div class="item-sub">OptiScaler / FSR3 帧平滑与低延迟排队</div>
+                  </div>
+                  <label class="apple-switch">
+                    <input id="optFg" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="item-row">
+                  <div>
+                    <div class="item-title">大显卡 4K 超高防秒退 (#4585)</div>
+                    <div class="item-sub">Alias Pool 自动放宽上限至 4 GiB</div>
+                  </div>
+                  <label class="apple-switch">
+                    <input id="optCrashFix" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="item-row">
+                  <div>
+                    <div class="item-title">实验性动态天气修复</div>
+                    <div class="item-sub">解除首章卡冬景循环（Beta · 默认关闭）</div>
+                  </div>
+                  <label class="apple-switch">
+                    <input id="optWeather" type="checkbox" />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                </div>
+
+                <div class="item-row">
+                  <div>
+                    <div class="item-title">桌面性能监控浮窗随游戏启动</div>
+                    <div class="item-sub">全屏层悬浮显示 FPS / GPU 温度 / 显存</div>
+                  </div>
+                  <label class="apple-switch">
+                    <input id="optAutoOsd" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- 5.2 动态配置 -->
+            <div id="cfg-dyn" class="cfg-panel">
+              <div class="cfg-toolbar">
+                <input id="dynSearch" class="glass-input" style="flex:1;min-width:180px;height:34px;font-size:12.5px;" placeholder="搜索 settings.ini / LARP_* 参数名或中文说明..." />
+                <div class="pill-filter" id="dynSecFilter">
+                  <button class="pill-filter-btn active" data-sec="all">全部</button>
+                  <button class="pill-filter-btn" data-sec="picture">picture</button>
+                  <button class="pill-filter-btn" data-sec="untested">untested</button>
+                  <button class="pill-filter-btn" data-sec="options">options</button>
+                  <button class="pill-filter-btn" data-sec="Env">Env</button>
+                </div>
+                <button id="btnAddEnvToggle" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">+ 环境变量</button>
+                <button id="btnTranslateDyn" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">翻译缺失项</button>
+                <button id="btnOpenDynIni" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">打开 INI</button>
+              </div>
+
+              <div id="addEnvRow" class="lg-well" style="display:none;padding:10px 12px;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="inpEnvKey" class="glass-input" style="flex:1;min-width:180px;height:32px;font-family:var(--font-mono);font-size:12px;" placeholder="变量名 (例: LARP_OWNED_SLAB)" />
+                <input id="inpEnvVal" class="glass-input" style="width:110px;height:32px;font-family:var(--font-mono);font-size:12px;" placeholder="值 (例: 0)" />
+                <button id="btnAddEnvConfirm" class="cta-pearl sm" style="height:32px;padding:0 14px;font-size:12px;">写入列表</button>
+              </div>
+
+              <div id="dynList" class="cfg-scroll"></div>
+            </div>
+
+            <!-- 5.3 键盘映射 (44 Xbox GTA6 + 3 SixM 防冲突热键) -->
+            <div id="cfg-key" class="cfg-panel">
+              <div class="cfg-toolbar">
+                <div class="pill-filter" id="keyPresetFilter">
+                  <button class="pill-filter-btn active" data-preset="classic">经典 PC</button>
+                  <button class="pill-filter-btn" data-preset="modern">现代 FPS</button>
+                  <button class="pill-filter-btn" data-preset="safe">SixM 防冲突</button>
+                </div>
+                <input id="keySearch" class="glass-input" style="flex:1;min-width:150px;height:34px;font-size:12.5px;" placeholder="搜索动作、Xbox 键或键位..." />
+                <button id="btnToggleKeyAdv" class="quiet-btn" style="height:34px;padding:0 11px;font-size:12px;">高级调校</button>
+                <button id="btnOpenKeyIni" class="quiet-btn" style="height:34px;padding:0 11px;font-size:12px;">controls.ini</button>
+                <button id="btnResetKeys" class="quiet-btn" style="height:34px;padding:0 11px;font-size:12px;">还原默认</button>
+              </div>
+
+              <div class="cfg-toolbar" style="justify-content:space-between;">
+                <div class="pill-filter" id="keyCatFilter">
+                  <button class="pill-filter-btn active" data-cat="all">全部 (47)</button>
+                  <button class="pill-filter-btn" data-cat="move">移动</button>
+                  <button class="pill-filter-btn" data-cat="action">动作战斗</button>
+                  <button class="pill-filter-btn" data-cat="vehicle">载具与十字键</button>
+                  <button class="pill-filter-btn" data-cat="flight">飞行器</button>
+                  <button class="pill-filter-btn" data-cat="sixm">联机热键</button>
+                </div>
+                <span id="keyStatusHint" style="font-size:11px;color:var(--ink-muted);">支持键盘 / 小键盘 / 鼠标 1~5 键录制</span>
+              </div>
+
+              <div id="keyAdvPanel" class="lg-well adv-panel">
+                <div class="adv-num-grid">
+                  <div class="adv-num-cell">
+                    <label for="inpKeySens">镜头灵敏度 (sensitivity)</label>
+                    <input id="inpKeySens" class="glass-input" value="1.0" />
+                  </div>
+                  <div class="adv-num-cell">
+                    <label for="inpKeyAdsSens">开镜灵敏度 (ads_sensitivity)</label>
+                    <input id="inpKeyAdsSens" class="glass-input" value="1.0" />
+                  </div>
+                  <div class="adv-num-cell">
+                    <label for="inpKeyWalkScale">慢走幅度 (walk_scale)</label>
+                    <input id="inpKeyWalkScale" class="glass-input" value="0.4" />
+                  </div>
+                  <div class="adv-num-cell">
+                    <label for="inpKeyDragRange">谜题拖拽步距 (stick_drag_range)</label>
+                    <input id="inpKeyDragRange" class="glass-input" value="400" />
+                  </div>
+                </div>
+                <div class="adv-switches">
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>键盘驾驶 W/S 油门刹车</span>
+                    <input id="chkKeyDriving" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>车辆镜头自动回正</span>
+                    <input id="chkAutoCenter" type="checkbox" checked />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>反转鼠标 Y 轴</span>
+                    <input id="chkInvertY" type="checkbox" />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>反转武器轮盘滚轮方向</span>
+                    <input id="chkWheelInvert" type="checkbox" />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>徒手左键同时格斗 (X)</span>
+                    <input id="chkLmbMelee" type="checkbox" />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                  <label class="apple-switch" style="font-size:11.5px;justify-content:space-between;">
+                    <span>驾驶飞机时鼠标直控俯仰滚转</span>
+                    <input id="chkFlightMouse" type="checkbox" />
+                    <span class="sw-track"><span class="sw-thumb"></span></span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="keyList" class="cfg-scroll" style="max-height:278px;"></div>
+
+              <div style="font-size:11px;color:var(--ink-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                <span>固定热键：F7 第一人称 · F9 性能浮窗 · F10 游戏菜单 · [ / ] 实时调灵敏度 · Alt+F12 桌面监控</span>
+                <span>ESC 取消录制 · Delete 设为空绑定</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Minimal Monochrome Draggable OSD Pill -->
+  <div id="osdPill" class="osd-pill lg-chrome" title="拖动调整位置，双击吸附回右上角">
+    <span class="status-dot"></span>
+    <span id="osdFps">58.6 FPS</span>
+    <span style="opacity:0.3;">|</span>
+    <span id="osdGpu">53°C</span>
+    <span style="opacity:0.3;">|</span>
+    <span id="osdMem">6.1 GB</span>
+  </div>
+
+  <!-- Right Slide-Over Sheet: Power-User Details, Appearance & Live Logs -->
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+  <aside id="drawer" class="drawer lg-chrome" aria-label="高级设置与运行日志">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <span style="font-size:15px;font-weight:700;">自动适配与高级选项</span>
+      <button id="btnCloseDrawer" class="quiet-btn" style="height:30px;padding:0 12px;font-size:12px;">完成</button>
+    </div>
+
+    <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-size:11.5px;color:var(--ink-muted);">硬件识别与游戏目录</span>
+        <button id="btnSelectGameDir" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">选择目录</button>
+      </div>
+      <div id="drawerHwTitle" style="font-size:12.5px;font-weight:600;">AMD Radeon RX 6750 GRE 10GB · Ryzen 5 7500F</div>
+      <div id="drawerHwDetail" style="font-size:11.5px;color:var(--ink-soft);line-height:1.6;">
+        显示：1K 全屏 1920×1080 · FSR 3.1 (2x) · 防撕裂开<br />
+        显存：10GB 满血分配（默认流预算 · 512MB Mips）<br />
+        热键：已自动避让 F8（INSERT 选服 / HOME 控制台）
+      </div>
+    </div>
+
+    <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:12px;">
+      <div style="font-size:11.5px;color:var(--ink-muted);">界面视觉</div>
+      <label class="apple-switch" style="justify-content:space-between;">
+        <span>浅色晶透玻璃外观</span>
+        <input id="chkLight" type="checkbox" />
+        <span class="sw-track"><span class="sw-thumb"></span></span>
+      </label>
+      <label class="apple-switch" style="justify-content:space-between;">
+        <span>降低透明度（无障碍高对比）</span>
+        <input id="chkReduce" type="checkbox" />
+        <span class="sw-track"><span class="sw-thumb"></span></span>
+      </label>
+    </div>
+
+    <div class="lg-well" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div>
+        <div style="font-size:12px;font-weight:600;">优化参数 / INI / 键位录制</div>
+        <div style="font-size:11px;color:var(--ink-muted);margin-top:2px;">前往独立配置工作台进行细粒度微调</div>
+      </div>
+      <button id="btnOpenFullCfg" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">打开配置 →</button>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span style="font-size:11.5px;color:var(--ink-muted);">实时运行日志 (play.log)</span>
+        <button id="btnPackLogs" class="quiet-btn" style="height:26px;padding:0 10px;font-size:11px;">打包日志</button>
+      </div>
+      <pre id="logWellPre" class="lg-well log-well">2026-12-10T05:52:10Z INFO fsr 3.1 context 1920x1080
+2026-12-10T05:52:12Z INFO card 6120 MB / 9426 MB
+2026-12-10T05:52:15Z INFO framegen 58.6 fps (no-tearing)</pre>
+    </div>
+  </aside>
+
+  <!-- Parameter Info Sheet Modal -->
+  <div id="infoSheetBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="glass-sheet lg-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+          <div id="sheetTitle" style="font-size:15px;font-weight:700;">参数详情</div>
+          <div id="sheetKey" style="font-size:11.5px;color:var(--ink-muted);font-family:var(--font-mono);margin-top:2px;"></div>
+        </div>
+        <button id="btnCloseSheet" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">关闭</button>
+      </div>
+      <div class="lg-well" style="padding:12px 14px;font-size:12.5px;line-height:1.65;color:var(--ink-soft);white-space:pre-line;" id="sheetDesc"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ink-muted);">
+        <span id="sheetMeta"></span>
+        <span id="sheetRisk"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast lg-chrome"></div>
+
+  <!-- Frameless 8-direction Window Resize Grips -->
+  <div id="winResizeHandles" aria-hidden="true">
+    <div class="win-resize" data-dir="n"></div>
+    <div class="win-resize" data-dir="s"></div>
+    <div class="win-resize" data-dir="w"></div>
+    <div class="win-resize" data-dir="e"></div>
+    <div class="win-resize" data-dir="nw"></div>
+    <div class="win-resize" data-dir="ne"></div>
+    <div class="win-resize" data-dir="sw"></div>
+    <div class="win-resize" data-dir="se"></div>
+  </div>
+
+<script>
+(() => {
+  const SLIDES = [
+    "assets/slides/02-vice-city-sunset.jpg",
+    "assets/slides/01-gta6-keyart.png",
+    "assets/slides/03-vice-city-aerial.jpg",
+    "assets/slides/04-leonida-keys-highway.jpg"
+  ];
+
+  // Fallback mock data when opened directly in standalone browser without WebView2
+  const MOCK_ROOMS = [
+    { name: "罪恶都市自由漫游 #1", addr: "mcgraw-snacks.tun.ply.gg:50538", meta: "公网 · 12 / 500 人", joinCmd: "connect mcgraw-snacks.tun.ply.gg:50538" },
+    { name: "好友深夜飙车房 [收藏]", addr: "240e:3b1::88:30120", meta: "IPv6 直连 · 4 / 16 人", joinCmd: "connect [240e:3b1::88]:30120" },
+    { name: "本地局域网私服 [本机]", addr: "127.0.0.1:30120", meta: "127.0.0.1 · 1 / 32 人", joinCmd: "connect 127.0.0.1:30120" }
+  ];
+
+  let DYN_ITEMS = [
+    { sourceFile: "settings.ini", section: "picture", key: "resolution", title: "输出分辨率", value: "1920x1080", allowed: ["1920x1080", "2560x1440", "3840x2160"], desc: "游戏窗口与后备缓冲的输出尺寸；内部分辨率按超分比例缩放。修改后需下次启动生效。", envHint: "" },
+    { sourceFile: "settings.ini", section: "picture", key: "upscaler", title: "超分辨率引擎", value: "fsr", allowed: ["fsr", "dlss", "dittosr", "off"], desc: "替换原版内置缩放：可选 NVIDIA DLSS、AMD FSR（自动选 FSR4 或 3.1）或 DittoSR；立即生效。", envHint: "" },
+    { sourceFile: "settings.ini", section: "picture", key: "upscaler_mode", title: "超分渲染档位", value: "f10", allowed: ["quality", "balanced", "performance", "native", "f10"], desc: "质量 66.7%、平衡 58%、性能 50%，原生 100% 仅作抗锯齿。", envHint: "" },
+    { sourceFile: "options.ini", section: "options", key: "frame_rate", title: "目标帧率上限", value: "30", allowed: ["30", "40", "60"], desc: "游戏每秒瞄准的目标帧数（30 / 40 / 60），设 30 配合 2x 帧生成可实现低温静音稳 60。", envHint: "" },
+    { sourceFile: "options.ini", section: "options", key: "stream_budget", title: "流式纹理显存预算 (MB)", value: "default", allowed: [], desc: "10GB 以下显卡建议保持 default 由兼容层智能控制，避免低值引起 +0x2279daa 崩溃。", envHint: "" },
+    { sourceFile: "env", section: "Env", key: "LARP_PACK_COPIES", title: "小缓冲区 4 合 1 堆打包", value: "1", allowed: ["0", "1"], desc: "v1.3.0-amd-rc.2 起 <10GB AMD 显卡默认开启：256 KiB 堆打包实测省约 430 MB 显存。", envHint: "LARP_PACK_COPIES" },
+    { sourceFile: "env", section: "Env", key: "LARP_NO_TEARING", title: "DXGI 无撕裂垂直同步", value: "1", allowed: ["0", "1"], desc: "关闭画面撕裂，开启自适应无撕裂呈现，消除快速转动视角横裂。", envHint: "LARP_NO_TEARING" },
+    { sourceFile: "env", section: "Env", key: "LARP_OWNED_SLAB", title: "GPU 私有小块池开关", value: "0", allowed: ["0", "1"], desc: "调试开关：设为 0 可排除长时间游玩后 16MiB 共享池导致的显存持续增长。", envHint: "LARP_OWNED_SLAB" }
+  ];
+
+  // Complete 44 LarpCity Xbox Series X/S GTA 6 mappings + 3 SixM anti-conflict hotkeys (47 total)
+  const DEFAULT_XBOX_KEYS = [
+    // 移动 (5)
+    { key: "move_up", label: "向前移动 / 驾驶油门", xbox: "LS ↑", cat: "move", classic: "W", modern: "W", val: "W", hint: "步行前移；开启键盘驾驶时兼作油门" },
+    { key: "move_down", label: "向后移动 / 刹车倒车", xbox: "LS ↓", cat: "move", classic: "S", modern: "S", val: "S", hint: "步行后退；开启键盘驾驶时兼作刹车倒车" },
+    { key: "move_left", label: "向左平移 / 左转向", xbox: "LS ←", cat: "move", classic: "A", modern: "A", val: "A", hint: "步行左移或驾驶车辆左转" },
+    { key: "move_right", label: "向右平移 / 右转向", xbox: "LS →", cat: "move", classic: "D", modern: "D", val: "D", hint: "步行右移或驾驶车辆右转" },
+    { key: "walk", label: "按住慢走 (Walk)", xbox: "LS 轻推", cat: "move", classic: "G", modern: "CAPSLOCK", val: "G", hint: "按住将左摇杆幅度按 walk_scale 缩放" },
+    // 动作战斗 (21)
+    { key: "sprint", label: "跳跃 / 确认 / 载具手刹", xbox: "Xbox A", cat: "action", classic: "SPACE", modern: "SHIFT", val: "SPACE", hint: "底层发 A 键：经典预设 Space，现代预设 Shift" },
+    { key: "jump", label: "近战格斗 / 情景交互", xbox: "Xbox X", cat: "action", classic: "B", modern: "SPACE", val: "B", hint: "底层发 X 键：徒手攻击/翻越，现代预设 Space" },
+    { key: "reload", label: "下蹲 / 换弹 / 返回", xbox: "Xbox B", cat: "action", classic: "CTRL", modern: "R", val: "CTRL", hint: "底层发 B 键：潜行蹲伏或取消，现代预设 R" },
+    { key: "crouch", label: "冲刺奔跑 / 载具鸣笛", xbox: "Xbox LS", cat: "action", classic: "SHIFT", modern: "CTRL", val: "SHIFT", hint: "底层发 LS 左摇杆下压：奔跑/喇叭" },
+    { key: "confirm", label: "菜单确认", xbox: "Xbox A", cat: "action", classic: "ENTER", modern: "ENTER", val: "ENTER", hint: "菜单与对话弹窗确认" },
+    { key: "cancel", label: "菜单返回 / 取消", xbox: "Xbox B", cat: "action", classic: "BACKSPACE", modern: "BACKSPACE", val: "BACKSPACE", hint: "菜单与界面取消返回" },
+    { key: "enter_vehicle", label: "上车 / 抢车 / 下车", xbox: "Xbox Y", cat: "action", classic: "F, E", modern: "F, E", val: "F, E", hint: "进入、抢夺或离开载具（兼容 Y 键全场景）" },
+    { key: "interact", label: "独立交互 / 拾取", xbox: "Xbox X", cat: "action", classic: "none", modern: "E", val: "none", hint: "可选独立交互键；设 E 兼发 D-Pad 右" },
+    { key: "weapon_wheel", label: "武器与物品轮盘", xbox: "Xbox LB", cat: "action", classic: "TAB", modern: "TAB", val: "TAB", hint: "按住打开武器轮；配合滚轮切换栏位" },
+    { key: "cover", label: "进入掩体 / 切轮盘栏位", xbox: "Xbox RB", cat: "action", classic: "Q, MOUSE3", modern: "Q, MOUSE3", val: "Q, MOUSE3", hint: "步行靠墙掩体、乘车射击或 TAB+滚轮切换栏" },
+    { key: "look_behind", label: "回头查看", xbox: "Xbox RS", cat: "action", classic: "C", modern: "C", val: "C", hint: "右摇杆下压向后看；未绑鼠标中键也可触发" },
+    { key: "focus", label: "特殊能力 / 专注", xbox: "Xbox LS+RS", cat: "action", classic: "CAPSLOCK", modern: "Z", val: "CAPSLOCK", hint: "同时按压左右摇杆触发角色特殊技能" },
+    { key: "view", label: "切换视角 / 全景地图", xbox: "View", cat: "action", classic: "V, M", modern: "V, M", val: "V, M", hint: "循环切镜头距离或打开大地图" },
+    { key: "menu", label: "打开暂停主菜单", xbox: "Menu", cat: "action", classic: "ESC", modern: "ESC", val: "ESC", hint: "唤出游戏系统暂停菜单" },
+    { key: "pause", label: "快捷暂停键", xbox: "Menu", cat: "action", classic: "P", modern: "P", val: "P", hint: "备用系统暂停热键" },
+    { key: "map", label: "独立大地图快捷键", xbox: "View", cat: "action", classic: "none", modern: "M", val: "none", hint: "快速进入地图界面（可单独绑定）" },
+    { key: "right_stick_mouse", label: "鼠标直控右摇杆辅助", xbox: "RS 摇杆", cat: "action", classic: "ALT", modern: "ALT", val: "ALT", hint: "按住配合鼠标模拟 360° 右摇杆（小游戏用）" },
+    { key: "aim_key", label: "键盘辅助瞄准 / 刹车", xbox: "Xbox LT", cat: "action", classic: "Z", modern: "Z", val: "Z", hint: "鼠标右键默认即为 LT 瞄准/倒车" },
+    { key: "shoot_key", label: "键盘辅助开火 / 油门", xbox: "Xbox RT", cat: "action", classic: "X", modern: "X", val: "X", hint: "鼠标左键默认即为 RT 射击/加速" },
+    { key: "left_stick_drag", label: "谜题拖拽左摇杆", xbox: "谜题 LS", cat: "action", classic: "MOUSE4", modern: "MOUSE4", val: "MOUSE4", hint: "撬锁/滑动解谜时按住拖鼠标，松手自动归中" },
+    { key: "right_stick_drag", label: "谜题拖拽右摇杆", xbox: "谜题 RS", cat: "action", classic: "R, MOUSE5", modern: "T, MOUSE5", val: "R, MOUSE5", hint: "屏幕提示右摇杆解谜时按住拖动鼠标" },
+    // 载具与十字键 (8)
+    { key: "handbrake", label: "驾驶手刹甩尾", xbox: "Xbox A", cat: "vehicle", classic: "SPACE", modern: "SPACE", val: "SPACE", hint: "汽车/摩托手刹；电影视角下让位自动巡航" },
+    { key: "horn", label: "驾驶按喇叭", xbox: "Xbox LS", cat: "vehicle", classic: "G", modern: "E", val: "G", hint: "需开启 keyboard_driving，车内替代原按键动作" },
+    { key: "radio_wheel", label: "车载电台 / 转向灯菜单", xbox: "D-Pad ←", cat: "vehicle", classic: "Q", modern: "Q", val: "Q", hint: "驾驶时按住切换电台或车辆快捷菜单" },
+    { key: "headlights", label: "切换车灯 / 车内低头", xbox: "Xbox X", cat: "vehicle", classic: "H", modern: "H", val: "H", hint: "短按切远近光灯，长按车内俯身躲子弹" },
+    { key: "dpad_up", label: "方向键 上 (掏出手机)", xbox: "D-Pad ↑", cat: "vehicle", classic: "UP, T", modern: "UP, T", val: "UP, T", hint: "打开主角手机 / 菜单上移" },
+    { key: "dpad_down", label: "方向键 下 (切角色/缩放)", xbox: "D-Pad ↓", cat: "vehicle", classic: "DOWN", modern: "DOWN", val: "DOWN", hint: "角色切换轮盘 / 雷达缩放 / 菜单下移" },
+    { key: "dpad_left", label: "方向键 左 (互动/电台)", xbox: "D-Pad ←", cat: "vehicle", classic: "LEFT", modern: "LEFT", val: "LEFT", hint: "情景功能 / 菜单左移" },
+    { key: "dpad_right", label: "方向键 右 (环境互动)", xbox: "D-Pad →", cat: "vehicle", classic: "RIGHT", modern: "RIGHT", val: "RIGHT", hint: "上下文互动 / 菜单右移" },
+    // 飞行器 (10)
+    { key: "flight_throttle_up", label: "飞机加油门 / 爬升", xbox: "飞行 RT", cat: "flight", classic: "NUMADD", modern: "W, NUMADD", val: "NUMADD", hint: "固定翼加速 / 直升机升空（左键亦可）" },
+    { key: "flight_throttle_down", label: "飞机收油门 / 降落", xbox: "飞行 LT", cat: "flight", classic: "NUMSUBTRACT", modern: "S, NUMSUBTRACT", val: "NUMSUBTRACT", hint: "固定翼减速 / 直升机下降（右键亦可）" },
+    { key: "flight_yaw_left", label: "飞机左偏航 (尾舵)", xbox: "飞行 X", cat: "flight", classic: "Q, NUM7", modern: "Q, NUM7", val: "Q, NUM7", hint: "方向舵左偏航" },
+    { key: "flight_yaw_right", label: "飞机右偏航 (尾舵)", xbox: "飞行 B", cat: "flight", classic: "E, NUM9", modern: "E, NUM9", val: "E, NUM9", hint: "方向舵右偏航" },
+    { key: "flight_pitch_down", label: "飞机压机头俯冲", xbox: "飞行 LS ↑", cat: "flight", classic: "W, NUM8", modern: "UP, NUM8", val: "W, NUM8", hint: "机头向下俯冲" },
+    { key: "flight_pitch_up", label: "飞机拉机头爬升", xbox: "飞行 LS ↓", cat: "flight", classic: "S, NUM5", modern: "DOWN, NUM5", val: "S, NUM5", hint: "机头上仰拉升" },
+    { key: "flight_roll_left", label: "飞机左滚转侧倾", xbox: "飞行 LS ←", cat: "flight", classic: "A, NUM4", modern: "A, NUM4", val: "A, NUM4", hint: "左翼压低左滚转" },
+    { key: "flight_roll_right", label: "飞机右滚转侧倾", xbox: "飞行 LS →", cat: "flight", classic: "D, NUM6", modern: "D, NUM6", val: "D, NUM6", hint: "右翼压低右滚转" },
+    { key: "flight_fire", label: "机载武器开火", xbox: "飞行 RB", cat: "flight", classic: "SPACE, NUM0", modern: "SPACE, NUM0", val: "SPACE, NUM0", hint: "战斗机/武装直升机机炮导弹" },
+    { key: "flight_gear", label: "收放起落架", xbox: "飞行 L3", cat: "flight", classic: "G", modern: "G", val: "G", hint: "起飞或降落时收放机轮" },
+    // SixM 联机热键 (3)
+    { key: "sixm_menu_key", label: "SixM 房间列表菜单键", xbox: "SixM 选服", cat: "sixm", classic: "INSERT", modern: "INSERT", val: "INSERT", hint: "避让 F8 游戏内置按键冲突，推荐使用 INSERT" },
+    { key: "sixm_console_key", label: "SixM 联机聊天控制台", xbox: "SixM 聊天", cat: "sixm", classic: "HOME", modern: "HOME", val: "HOME", hint: "切换好友在线状态、粘贴指令与中文聊天" },
+    { key: "sixm_ride_key", label: "SixM 一键搭车 / 上副驾", xbox: "SixM 搭车", cat: "sixm", classic: "K", modern: "K", val: "K", hint: "联机状态下靠近好友载具按 K 搭乘" }
+  ];
+
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+  const hasIpc = !!(window.ipc && typeof window.ipc.postMessage === "function");
+  const isDesktop = !!(hasIpc || (window.chrome && window.chrome.webview));
+  if (isDesktop) document.documentElement.classList.add("is-desktop");
+
+  let curSlide = 0, isOnline = true, isSub = false, isGameRunning = false;
+  let dynSec = "all", keyCat = "all", keyPreset = "classic", recordingKeyId = null, recordingMode = "replace";
+  let optState = { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, crashFix: true, weather: false, autoOsd: true };
+  let keyBindings = DEFAULT_XBOX_KEYS.map((k) => ({ ...k }));
+  let cachedRooms = [...MOCK_ROOMS];
+  let cachedReleases = [];
+  let cachedSaves = [];
+  let cachedSnapshots = [];
+  let cachedLauncherUpdate = null;
+  let cachedReleaseNotesFull = "修复 4K 全极高秒退 (#4585)，新增虚拟内存提示；对现有着色器缓存零影响";
+  let cachedReleaseCacheTxt = "对现有着色器缓存零影响";
+  let hardwareProfile = "amd_rx6750gre";
+  let gpuVendor = "AMD";
+  let detectedVramGb = 0;
+
+  // WebView2 Bidirectional RPC Bridge
+  const rpcPending = new Map();
+  let rpcSeq = 1;
+  function hostCall(cmd, payload = {}) {
+    if (!isDesktop) return Promise.resolve({ mocked: true });
+    return new Promise((resolve, reject) => {
+      const id = String(rpcSeq++);
+      rpcPending.set(id, { resolve, reject });
+      const raw = JSON.stringify({ id, cmd, payload });
+      if (window.ipc && typeof window.ipc.postMessage === "function") {
+        window.ipc.postMessage(raw);
+      } else {
+        window.chrome.webview.postMessage(raw);
+      }
+    });
+  }
+
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  // Desktop Frameless Window Dragging & Controls
+  if (isDesktop) {
+    $(".topbar").addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest("button, input, select, .nav-capsule, .top-actions")) return;
+      hostCall("window.drag");
+    });
+    $(".topbar").addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, input, select, .nav-capsule, .top-actions")) return;
+      hostCall("window.max");
+    });
+    $("#btnWinMin").onclick = () => hostCall("window.min");
+    $("#btnWinMax").onclick = () => hostCall("window.max");
+    $("#btnWinClose").onclick = () => hostCall("window.close");
+    $$("#winResizeHandles .win-resize").forEach((el) => {
+      el.addEventListener("mousedown", (e) => {
+        if (e.button === 0) {
+          e.preventDefault();
+          hostCall("window.resize", { dir: el.dataset.dir });
+        }
+      });
+    });
+  }
+
+  // Cursor specular reflection on Liquid Glass surfaces
+  document.addEventListener("pointermove", (e) => {
+    for (const card of $$(".lg-card")) {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+      card.style.setProperty("--my", `${e.clientY - r.top}px`);
+    }
+  }, { passive: true });
+
+  // Cinema slides (Pre-decoded dual-layer seamless crossfade, zero flash)
+  const slideCache = new Map();
+  let activeSlideLayer = 0, slideSeq = 0, slideClearTimer = null;
+  function preloadSlide(src) {
+    if (!slideCache.has(src)) {
+      slideCache.set(src, new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => (img.decode ? img.decode().catch(() => {}).finally(resolve) : resolve());
+        img.onerror = resolve;
+        img.src = src;
+      }));
+    }
+    return slideCache.get(src);
+  }
+  SLIDES.forEach(preloadSlide);
+
+  function setSlide(i) {
+    curSlide = (i + SLIDES.length) % SLIDES.length;
+    $$(".slide-dot").forEach((d, idx) => d.classList.toggle("active", idx === curSlide));
+    const src = SLIDES[curSlide];
+    const seq = ++slideSeq;
+    const layerA = $("#cinemaPhotoA");
+    const layerB = $("#cinemaPhotoB");
+    if (!layerA.style.backgroundImage) {
+      layerA.style.backgroundImage = `url('${src}')`;
+      layerA.classList.add("active");
+      activeSlideLayer = 0;
+      return;
+    }
+    preloadSlide(src).then(() => {
+      if (seq !== slideSeq) return;
+      const incoming = activeSlideLayer === 0 ? layerB : layerA;
+      const outgoing = activeSlideLayer === 0 ? layerA : layerB;
+      if (incoming.style.backgroundImage === `url("${src}")` && incoming.classList.contains("active")) return;
+      clearTimeout(slideClearTimer);
+      incoming.style.transition = "none";
+      incoming.classList.remove("active", "prev");
+      incoming.style.backgroundImage = `url('${src}')`;
+      void incoming.offsetWidth;
+      incoming.style.transition = "";
+      outgoing.classList.add("prev");
+      outgoing.classList.remove("active");
+      incoming.classList.add("active");
+      activeSlideLayer = activeSlideLayer === 0 ? 1 : 0;
+      slideClearTimer = setTimeout(() => {
+        if (seq === slideSeq) outgoing.classList.remove("prev");
+      }, 900);
+    });
+  }
+  $$(".slide-dot").forEach((d) => d.onclick = () => setSlide(Number(d.dataset.slide)));
+  setInterval(() => { if (!isSub) setSlide(curSlide + 1); }, 7000);
+
+  // Navigation Capsule (5 tabs x 78px)
+  function switchView(view) {
+    const tab = $(`.nav-tab[data-view="${view}"]`);
+    if (!tab) return;
+    const idx = Number(tab.dataset.idx);
+    $$(".nav-tab").forEach((t) => t.classList.toggle("active", t === tab));
+    $("#navThumb").style.transform = `translateX(${idx * 78}px)`;
+    $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
+    isSub = view !== "home";
+    $("#cinemaStage").classList.toggle("is-subview", isSub);
+  }
+  $$(".nav-tab").forEach((t) => t.onclick = () => switchView(t.dataset.view));
+
+  // Mode capsule (单人 | 联机)
+  function setOnlineMode(online) {
+    isOnline = online;
+    $("#modeThumb").style.transform = online ? "translateX(74px)" : "translateX(0px)";
+    $("#modeSolo").classList.toggle("active", !online);
+    $("#modeOnline").classList.toggle("active", online);
+    updateLaunchButtonText();
+  }
+  function updateLaunchButtonText() {
+    if (isGameRunning) {
+      $("#launchText").textContent = "停止游戏";
+    } else {
+      $("#launchText").textContent = isOnline ? "联机开始游戏" : "开始游戏";
+    }
+  }
+  $("#modeSolo").onclick = async () => {
+    setOnlineMode(false);
+    if (isDesktop) await hostCall("mp.toggle", { enabled: false });
+    toast("已切换为单人纯净模式");
+  };
+  $("#modeOnline").onclick = async () => {
+    setOnlineMode(true);
+    if (isDesktop) await hostCall("mp.toggle", { enabled: true });
+    toast("已启用 SixM 中文联机");
+  };
+
+  $("#btnLaunch").onclick = async () => {
+    if (isDesktop) {
+      if (isGameRunning) {
+        const res = await hostCall("launch.stop");
+        if (res?.msg) toast(res.msg);
+      } else {
+        const res = await hostCall("launch.start", { online: isOnline });
+        if (res?.msg) toast(res.msg);
+      }
+      return;
+    }
+    toast(isOnline ? "正在以最优配置联机启动..." : "正在单人纯净启动...");
+  };
+  $("#btnPrewarm").onclick = async () => {
+    if (isDesktop) {
+      const res = await hostCall("launch.prewarm");
+      if (res?.msg) toast(res.msg);
+      return;
+    }
+    toast("已单人纯净启动管线预编译（自动跳过已缓存部分）");
+  };
+
+  // --- MULTIPLAYER ---
+  function renderRooms() {
+    const box = $("#roomList");
+    box.innerHTML = "";
+    if (!cachedRooms.length) {
+      box.innerHTML = `<div class="lg-well" style="padding:14px;text-align:center;color:var(--ink-muted);font-size:12px;">暂无在线大厅房间 · 可粘贴房号直连或自建私服</div>`;
+      return;
+    }
+    cachedRooms.forEach((r) => {
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div style="min-width:0;">
+          <div class="item-title">${r.name}</div>
+          <div class="item-sub">${r.meta || ""} · ${r.addr}</div>
+        </div>
+        <button class="quiet-btn" style="height:30px;padding:0 14px;font-size:12px;">加入</button>`;
+      row.querySelector("button").onclick = async () => {
+        const target = r.joinCmd || r.addr;
+        $("#inpRoomJoin").value = target;
+        if (isDesktop) {
+          const res = await hostCall("mp.join", { target });
+          toast(res?.msg || `已准备直连 ${r.name}`);
+        } else {
+          toast(`正在直连 ${r.name}...`);
+        }
+      };
+      box.appendChild(row);
+    });
+  }
+  $("#btnPasteRoom").onclick = async () => {
+    try { $("#inpRoomJoin").value = (await navigator.clipboard.readText()) || "mcgraw-snacks.tun.ply.gg:50538"; }
+    catch { $("#inpRoomJoin").value = "mcgraw-snacks.tun.ply.gg:50538"; }
+    toast("已填入房号");
+  };
+  $("#btnJoinDirect").onclick = async () => {
+    const val = $("#inpRoomJoin").value.trim() || (cachedRooms[0]?.addr || "");
+    if (isDesktop) {
+      const res = await hostCall("mp.join", { target: val });
+      toast(res?.msg || "已准备进入房间");
+    } else toast(`正在进入：${val}`);
+  };
+  $("#btnRefreshRooms").onclick = async () => {
+    if (!isDesktop) return toast("已刷新免 VPN 融合房间列表");
+    const btn = $("#btnRefreshRooms");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("mp.refreshRooms");
+      if (res?.state) hydrateAppState(res.state);
+      else if (res?.rooms) { cachedRooms = res.rooms; renderRooms(); }
+      toast(res?.msg || "已刷新融合房间列表");
+    } catch (e) { toast(`刷新失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnStartHost").onclick = async () => {
+    const pub = $("#chkPublicHost").checked;
+    const name = $("#inpHostName").value.trim() || "罪恶都市好友房";
+    if (isDesktop) {
+      const btn = $("#btnStartHost");
+      btn.disabled = true;
+      try {
+        const res = await hostCall("mp.startHost", { name, isPublic: pub });
+        if (res?.joinCode) $("#hostJoinCode").textContent = res.joinCode;
+        if (res?.running) {
+          $("#hostDot").style.background = "var(--dot-ready)";
+          $("#hostDot").style.boxShadow = "0 0 10px var(--dot-ready)";
+          $("#hostStatusMeta").textContent = res.statusMeta || (pub ? "运行中 · 公网上报中" : "运行中 · 局域网");
+          $("#hostResultWell").style.display = "block";
+          $("#btnStopHost").style.display = "inline-flex";
+          $("#btnStartHost").textContent = "重启房间";
+        }
+        if (res?.msg) toast(res.msg);
+      } catch (e) { toast(`开房失败：${e.message || e}`); }
+      finally { btn.disabled = false; }
+      return;
+    }
+    $("#hostDot").style.background = "var(--dot-ready)";
+    $("#hostDot").style.boxShadow = "0 0 10px var(--dot-ready)";
+    $("#hostStatusMeta").textContent = pub ? "运行中 · 公网已上线" : "运行中 · 仅局域网";
+    $("#hostResultWell").style.display = pub ? "block" : "none";
+    $("#btnStopHost").style.display = "inline-flex";
+    $("#btnStartHost").textContent = "重启房间";
+    toast(pub ? "私服已启动并自动穿透上线" : "局域网私服已启动");
+  };
+  $("#btnStopHost").onclick = async () => {
+    try { if (isDesktop) await hostCall("mp.stopHost"); } catch {}
+    $("#hostDot").style.background = "var(--ink-muted)";
+    $("#hostDot").style.boxShadow = "none";
+    $("#hostStatusMeta").textContent = "已停止";
+    $("#hostResultWell").style.display = "none";
+    $("#btnStopHost").style.display = "none";
+    $("#btnStartHost").textContent = "一键开房";
+    toast("房间已关闭");
+  };
+  $("#btnCopyHostCode").onclick = async () => {
+    const txt = $("#hostJoinCode").textContent;
+    if (isDesktop) {
+      try { toast((await hostCall("mp.copyJoinCode", { code: txt }))?.msg || `已复制 ${txt}`); }
+      catch (e) { toast(`复制失败：${e.message || e}`); }
+    } else toast(`已复制直连房号 ${txt}`);
+  };
+  $("#btnMpDiag").onclick = async () => {
+    if (!isDesktop) return toast("浏览器预览模式 · 桌面版可执行 UPnP / 双重 NAT 自动诊断");
+    const btn = $("#btnMpDiag");
+    btn.disabled = true;
+    toast("正在探测本机出口 IPv4/IPv6 与路由器 UPnP...");
+    try {
+      const res = await hostCall("mp.diagnoseNet");
+      openSimpleSheet("公网连通性与双重 NAT 诊断", "UPnP / NAT / IPv6", res?.report || "诊断完成", res?.summary || "完成");
+    } catch (e) { toast(`诊断失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnMpPlayit").onclick = async () => {
+    if (!isDesktop) return toast("浏览器预览模式 · 桌面版可一键开启 Playit UDP 公网穿透");
+    const btn = $("#btnMpPlayit");
+    btn.disabled = true;
+    toast("正在启动内置 Playit 免公网 IP 穿透...");
+    try {
+      const res = await hostCall("mp.startPlayit");
+      if (res?.publicAddr) {
+        $("#hostResultWell").style.display = "block";
+        $("#hostJoinCode").textContent = res.publicAddr;
+      }
+      if (res?.claimUrl) openSimpleSheet("Playit 公网穿透首次认领", "playit.gg Tunnel", `请在浏览器完成一次性设备认领后自动生效：\n${res.claimUrl}`, "UDP 30120");
+      toast(res?.msg || "Playit 状态已更新");
+    } catch (e) { toast(`穿透启动失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnMpFirewall").onclick = async () => {
+    if (!isDesktop) return toast("已在入站规则放行 UDP/TCP 30120");
+    try { toast((await hostCall("mp.openFirewall"))?.msg || "防火墙规则已处理"); }
+    catch (e) { toast(`放行失败：${e.message || e}`); }
+  };
+  $("#btnSavePlayerName").onclick = async () => {
+    const name = $("#inpPlayerName").value.trim() || "Player";
+    if (!isDesktop) return toast(`已保存联机昵称：${name}`);
+    try {
+      const res = await hostCall("mp.savePlayerName", { name });
+      if (res?.playerName) $("#inpPlayerName").value = res.playerName;
+      toast(res?.msg || `已保存昵称：${name}`);
+    } catch (e) { toast(`保存失败：${e.message || e}`); }
+  };
+  $("#btnMpCopyIpv6").onclick = async () => {
+    if (!isDesktop) {
+      $("#hostResultWell").style.display = "block";
+      $("#hostJoinCode").textContent = "connect [240e:3b1::88]:30120";
+      return toast("已复制公网 IPv6 免 VPN 直连指令");
+    }
+    try {
+      const res = await hostCall("mp.copyIpv6Join");
+      if (res?.cmd) {
+        $("#hostResultWell").style.display = "block";
+        $("#hostJoinCode").textContent = res.cmd;
+      }
+      toast(res?.msg || "已复制直连指令");
+    } catch (e) { toast(`生成直连失败：${e.message || e}`); }
+  };
+  $("#btnToggleSrvConsole").onclick = () => {
+    const open = $("#srvConsoleBox").classList.toggle("open");
+    if (open) {
+      const pre = $("#srvConsolePre");
+      pre.scrollTop = pre.scrollHeight;
+      $("#inpSrvCmd").focus();
+    }
+  };
+  const sendSrvCmd = async () => {
+    const cmd = $("#inpSrvCmd").value.trim();
+    if (!cmd) return;
+    if (!isDesktop) {
+      $("#srvConsolePre").textContent += `\n> ${cmd}\n[SixM] (预览模式) 指令已发送`;
+      $("#inpSrvCmd").value = "";
+      return;
+    }
+    try {
+      const res = await hostCall("mp.sendCmd", { cmd });
+      if (res && res.ok === false) return toast(res.msg || "请先启动私服");
+      $("#inpSrvCmd").value = "";
+    } catch (e) { toast(`发送失败：${e.message || e}`); }
+  };
+  $("#btnSendSrvCmd").onclick = sendSrvCmd;
+  $("#inpSrvCmd").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendSrvCmd(); } });
+  $("#btnOpenVmem").onclick = async () => {
+    if (!isDesktop) return toast("将打开 Windows 性能选项 → 高级 → 虚拟内存设置");
+    try { toast((await hostCall("sys.openVirtualMemory"))?.msg || "已打开虚拟内存设置"); }
+    catch (e) { toast(`打开失败：${e.message || e}`); }
+  };
+
+  // --- SAVES ---
+  function renderSaves() {
+    const box = $("#saveList");
+    if (!isDesktop && !cachedSaves.length) return; // keep initial static preview rows in browser
+    box.innerHTML = "";
+    if (!cachedSaves.length) {
+      box.innerHTML = `<div class="lg-well" style="padding:18px;text-align:center;color:var(--ink-muted);font-size:12px;">当前尚未检测到存档或备份快照 · 点击右上角可导入或立即备份</div>`;
+      return;
+    }
+    cachedSaves.forEach((s) => {
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div style="min-width:0;">
+          <div class="item-title">${s.title}</div>
+          <div class="item-sub">${s.subtitle}</div>
+        </div>
+        <div class="inline-edit-group">
+          ${s.isSnapshot ? `<button type="button" class="quiet-btn act-restore" style="height:28px;padding:0 11px;font-size:11.5px;">恢复</button>` : `<span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);"><span class="status-dot"></span>当前存档</span>`}
+        </div>`;
+      const btnR = row.querySelector(".act-restore");
+      if (btnR) btnR.onclick = async () => {
+        btnR.disabled = true;
+        try {
+          const res = await hostCall("saves.restore", { name: s.name });
+          if (res?.state) hydrateAppState(res.state);
+          toast(res?.msg || "存档已恢复");
+        } catch (e) { toast(`回档失败：${e.message || e}`); }
+        finally { btnR.disabled = false; }
+      };
+      box.appendChild(row);
+    });
+  }
+  $("#btnBackupNow").onclick = async () => {
+    if (!isDesktop) return toast("已生成当前存档安全快照");
+    const btn = $("#btnBackupNow");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("saves.backup");
+      if (res?.state) hydrateAppState(res.state);
+      else if (res?.saves) { cachedSaves = res.saves; renderSaves(); }
+      toast(res?.msg || "已生成当前存档安全快照");
+    } catch (e) { toast(`备份失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnExportSave").onclick = async () => {
+    if (!isDesktop) return toast("已导出存档压缩包");
+    try { toast((await hostCall("saves.exportZip"))?.msg || "已导出存档包"); }
+    catch (e) { toast(`导出失败：${e.message || e}`); }
+  };
+  $("#btnImportSave").onclick = async () => {
+    if (!isDesktop) return toast("请选择存档压缩包导入");
+    try {
+      const res = await hostCall("saves.importZip");
+      if (res?.state) hydrateAppState(res.state);
+      else if (res?.saves) { cachedSaves = res.saves; renderSaves(); }
+      if (res?.msg) toast(res.msg);
+    } catch (e) { toast(`导入失败：${e.message || e}`); }
+  };
+  $("#btnOpenSaveDir").onclick = async () => isDesktop ? hostCall("saves.openDir") : toast("已打开 save-backups 目录");
+
+  // --- UPDATES ---
+  function renderReleasesAndSnapshots() {
+    const selR = $("#selLarpRelease");
+    if (cachedReleases.length) {
+      selR.innerHTML = "";
+      cachedReleases.forEach((r) => {
+        const opt = document.createElement("option");
+        opt.value = r.tag;
+        opt.textContent = r.label;
+        selR.appendChild(opt);
+      });
+    } else if (!selR.options.length) {
+      selR.innerHTML = `<option value="v1.3.1-amd-rc.3">v1.3.1-amd-rc.3 [最新 · RC]</option>`;
+    }
+    const selS = $("#selSnapshot");
+    if (cachedSnapshots.length) {
+      selS.innerHTML = "";
+      cachedSnapshots.forEach((s) => {
+        const opt = document.createElement("option");
+        opt.value = s.folder;
+        opt.textContent = s.label;
+        selS.appendChild(opt);
+      });
+    } else if (!selS.options.length) {
+      selS.innerHTML = `<option value="v1.3.1-amd-rc.2">v1.3.1-amd-rc.2 [当前运行]</option>`;
+    }
+  }
+  function applyReleaseDetailUi(d) {
+    if (!d) return;
+    const tag = d.tag || $("#selLarpRelease").value;
+    $("#updNotesTitle").textContent = `更新说明 · ${tag}`;
+    const cacheTxt = d.isCacheNone ? "对现有着色器缓存零影响" : (d.cacheImpact || "常规着色器预热检查");
+    const rawFull = (d.notesFull || d.notesSummary || "").trim();
+    const firstLine = (d.notesSummary || rawFull.split("\n")[0] || "").replace(/\s+/g, " ").trim();
+    const summary = firstLine.length > 96 ? `${firstLine.slice(0, 96)}…` : firstLine;
+    cachedReleaseCacheTxt = cacheTxt;
+    cachedReleaseNotesFull = rawFull || "暂无完整更新日志。";
+    $("#updNotesSub").textContent = summary ? `${cacheTxt} · ${summary}` : `${cacheTxt} · 支持自动 SHA-256 校验`;
+  }
+  $("#btnUpdNotesDetail").onclick = () => {
+    const title = $("#updNotesTitle").textContent || "版本更新说明";
+    openSimpleSheet(title, cachedReleaseCacheTxt, cachedReleaseNotesFull, "GitHub Release Notes");
+  };
+  $("#selLarpRelease").onchange = async () => {
+    const tag = $("#selLarpRelease").value;
+    if (!tag) return;
+    if (!isDesktop) {
+      applyReleaseDetailUi({ tag, isCacheNone: tag.includes("rc.3") || tag.includes("rc.2"), notesSummary: "版本已切换预览" });
+      return;
+    }
+    $("#updNotesTitle").textContent = `更新说明 · ${tag}`;
+    $("#updNotesSub").textContent = "正在读取该版本发布日志与着色器缓存影响...";
+    try {
+      const res = await hostCall("updates.getDetail", { tag });
+      if (res?.detail) applyReleaseDetailUi(res.detail);
+    } catch {}
+  };
+  $("#btnCheckUpdNow").onclick = async () => {
+    if (!isDesktop) return toast("已向 GitHub Releases/Tags 检查最新更新");
+    const btn = $("#btnCheckUpdNow");
+    btn.disabled = true;
+    toast("正在并发检查 LarpCity 与 SixM 最新版本...");
+    try {
+      const res = await hostCall("updates.checkAll");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "版本检查完成");
+    } catch (e) { toast(`检查更新失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnUpdateNow").onclick = async () => {
+    const tag = $("#selLarpRelease").value;
+    if (isDesktop) {
+      const btn = $("#btnUpdateNow");
+      btn.disabled = true;
+      $("#updProgBox").style.display = "block";
+      $("#updProgFill").style.width = "0%";
+      $("#updProgPct").textContent = "0%";
+      $("#updProgLabel").textContent = "正在连接更新通道并拉取校验信息...";
+      $("#btnCancelUpdate").style.display = "inline-flex";
+      try {
+        const res = await hostCall("updates.installLarp", { tag });
+        if (res?.state) hydrateAppState(res.state);
+        if (res && res.ok === false) {
+          $("#updProgLabel").textContent = res.msg || "更新未完成";
+        }
+        if (res?.msg) toast(res.msg);
+      } catch (e) {
+        const errMsg = `更新失败：${e.message || e}`;
+        $("#updProgLabel").textContent = errMsg;
+        toast(errMsg);
+      } finally {
+        $("#btnCancelUpdate").style.display = "none";
+        btn.disabled = false;
+      }
+      return;
+    }
+    const box = $("#updProgBox");
+    box.style.display = "block";
+    let p = 0;
+    clearInterval(box._iv);
+    box._iv = setInterval(() => {
+      p = Math.min(100, p + 16);
+      $("#updProgFill").style.width = `${p}%`;
+      $("#updProgPct").textContent = `${p}%`;
+      if (p >= 100) {
+        clearInterval(box._iv);
+        $("#updProgLabel").textContent = "校验通过（SHA-256 一致），已是最新版本";
+        $("#updHeadline").textContent = "LarpCity v1.3.1-amd-rc.3 · 已是最新";
+        toast("升级完成，着色器缓存 100% 保留");
+      }
+    }, 130);
+  };
+  $("#btnCancelUpdate").onclick = () => hostCall("updates.cancelUpdate").catch(() => {});
+  $("#btnUpdSixm").onclick = async () => {
+    if (!isDesktop) return toast("已自动备份中文版并同步至 SixM p11.89");
+    const btn = $("#btnUpdSixm");
+    btn.disabled = true;
+    toast("正在同步 SixM 联机组件...");
+    try {
+      const res = await hostCall("updates.installSixmClient");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "SixM 更新完成");
+    } catch (e) { toast(`SixM 同步失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnUpdLauncher").onclick = async () => {
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.0");
+    const btn = $("#btnUpdLauncher");
+    btn.disabled = true;
+    if (cachedLauncherUpdate?.hasUpdate) {
+      $("#updProgBox").style.display = "block";
+      $("#updProgFill").style.width = "0%";
+      $("#updProgPct").textContent = "0%";
+      $("#updProgLabel").textContent = `正在下载启动器 ${cachedLauncherUpdate.latestVersion || ""} 并校验 SHA-256...`;
+      $("#btnCancelUpdate").style.display = "inline-flex";
+      try {
+        const res = await hostCall("updates.installLauncher");
+        if (res?.msg) toast(res.msg);
+      } catch (e) {
+        const errMsg = `启动器更新失败：${e.message || e}`;
+        $("#updProgLabel").textContent = errMsg;
+        toast(errMsg);
+      } finally {
+        $("#btnCancelUpdate").style.display = "none";
+        btn.disabled = false;
+      }
+      return;
+    }
+    toast("正在检测启动器最新 Release...");
+    try {
+      const res = await hostCall("updates.checkAll");
+      if (res?.state) hydrateAppState(res.state);
+      if (cachedLauncherUpdate?.hasUpdate) {
+        toast(`发现启动器新版 ${cachedLauncherUpdate.latestVersion}，点击“更新并重启”即可热更`);
+      } else {
+        toast(res?.msg || "当前启动器已是最新版本");
+      }
+    } catch (e) { toast(`检测失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnSaveSnap").onclick = async () => {
+    if (!isDesktop) return toast("已创建当前运行库快照");
+    const btn = $("#btnSaveSnap");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("updates.saveSnapshot");
+      toast(res?.msg || "快照已保存");
+    } catch (e) { toast(`创建快照失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnImportUpdZip").onclick = async () => {
+    if (!isDesktop) return toast("请选择官方 ZIP 更新包");
+    try { toast((await hostCall("updates.importLocalZip"))?.msg || "本地包导入完成"); }
+    catch (e) { toast(`导入失败：${e.message || e}`); }
+  };
+  $("#btnRollback").onclick = async () => {
+    const folder = $("#selSnapshot").value;
+    if (!isDesktop) return toast("已准备回滚本地快照 v1.3.1-amd-rc.1");
+    const btn = $("#btnRollback");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("updates.rollbackSnapshot", { folder });
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "快照回滚完成");
+    } catch (e) { toast(`回滚失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+
+  // --- CONFIG HUB (优化配置 · 动态配置 · 键盘映射) ---
+  function switchCfgSub(sub) {
+    const btn = $(`.sub-seg-btn[data-sub="${sub}"]`);
+    if (!btn) return;
+    const sidx = Number(btn.dataset.sidx);
+    $$(".sub-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    $("#subThumb").style.transform = `translateX(${sidx * 88}px)`;
+    $$(".cfg-panel").forEach((p) => p.classList.toggle("active", p.id === `cfg-${sub}`));
+    const metaMap = {
+      opt: "已自动识别本机硬件并应用最稳参数 · 可按需微调",
+      dyn: "同步 options / settings / LARP_* · 点 i 查中英释义",
+      key: "写入 controls.ini（Xbox 全映射）与 SixM 热键"
+    };
+    $("#cfgSubMeta").textContent = metaMap[sub] || metaMap.opt;
+  }
+  $$(".sub-seg-btn").forEach((b) => b.onclick = () => switchCfgSub(b.dataset.sub));
+
+  function syncOptToDynAndUi() {
+    const tHints = { quiet: "48/30fps · 低温", smart: "60fps · 均衡", max: "Uncapped · 极致" };
+    const dHints = { win1k: "1920×1080 Win", fs1k: "1920×1080 Full", "2k": "2560×1440 Full", "4k": "3840×2160 Full" };
+    const autoUpscaleLabel = gpuVendor === "NVIDIA" ? "DLSS" : (gpuVendor === "INTEL" ? "XeSS / FSR" : "FSR 3.1");
+    $("#btnOptUpscaleAuto").textContent = autoUpscaleLabel;
+    const uHints = { native: "native · zero-scale", fsr: `${autoUpscaleLabel.toLowerCase()} · 智能`, taa: "taa · crisp" };
+    const vramStr = detectedVramGb > 0 ? `${detectedVramGb}G 满血 (default)` : "满血释放 (default)";
+    const vHints = { safe: "6G 保守 (2500MB)", full: vramStr, auto: "官方自动" };
+
+    $("#hintThermal").textContent = tHints[optState.thermal] || "60fps";
+    $("#hintDisplay").textContent = dHints[optState.display] || "1920×1080";
+    $("#hintUpscale").textContent = uHints[optState.upscale] || "fsr";
+    $("#hintVram").textContent = vHints[optState.vram] || "default";
+
+    const modeLabel = optState.thermal === "quiet" ? "低温静音" : (optState.thermal === "smart" ? "智能 60 FPS 无撕裂" : "极致不锁帧");
+    const gpuShort = $("#hwStripTitle").textContent.replace("自动检测：", "").split("·")[0].trim();
+    $("#heroAutoText").textContent = `已自动适配本机 · ${gpuShort} · ${modeLabel}`;
+
+    $$(".opt-seg").forEach((seg) => {
+      const k = seg.dataset.opt;
+      seg.querySelectorAll(".opt-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.val === optState[k]));
+    });
+    $("#optFg").checked = !!optState.fg;
+    $("#optCrashFix").checked = !!optState.crashFix;
+    $("#optWeather").checked = !!optState.weather;
+    $("#optAutoOsd").checked = !!optState.autoOsd;
+  }
+
+  $$(".opt-seg").forEach((seg) => {
+    const k = seg.dataset.opt;
+    seg.querySelectorAll(".opt-seg-btn").forEach((b) => {
+      b.onclick = () => { optState[k] = b.dataset.val; syncOptToDynAndUi(); };
+    });
+  });
+  $("#optFg").onchange = (e) => { optState.fg = e.target.checked; syncOptToDynAndUi(); };
+  $("#optCrashFix").onchange = (e) => { optState.crashFix = e.target.checked; syncOptToDynAndUi(); };
+  $("#optWeather").onchange = (e) => { optState.weather = e.target.checked; syncOptToDynAndUi(); };
+  $("#optAutoOsd").onchange = (e) => { optState.autoOsd = e.target.checked; syncOptToDynAndUi(); };
+
+  $("#btnResetOpt").onclick = async () => {
+    if (isDesktop) {
+      const res = await hostCall("opt.resetAuto");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "已重新按当前显卡自动识别并恢复推荐配置");
+      return;
+    }
+    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, crashFix: true, weather: false, autoOsd: true });
+    syncOptToDynAndUi();
+    toast("已恢复本机自动推荐档");
+  };
+
+  $("#btnApplyCfg").onclick = async () => {
+    if (!isDesktop) return toast("已应用优化配置、动态参数与 Xbox 键盘映射");
+    const btn = $("#btnApplyCfg");
+    btn.disabled = true;
+    try {
+      await hostCall("opt.apply", optState);
+      await hostCall("dyn.save", {
+        items: DYN_ITEMS.map((x) => ({ sourceFile: x.sourceFile, section: x.section, key: x.key, value: x.value }))
+      });
+      await hostCall("keys.save", collectKeyPayload());
+      toast("已同步写入 larpcity-ui-config.json · options.ini · settings.ini · controls.ini");
+    } catch (e) { toast(`保存失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+
+  // Detail Sheet Modal
+  function openSimpleSheet(title, subtitle, desc, footerRight) {
+    $("#sheetTitle").textContent = title;
+    $("#sheetKey").textContent = subtitle;
+    $("#sheetDesc").textContent = desc;
+    $("#sheetMeta").textContent = "";
+    $("#sheetRisk").textContent = footerRight || "";
+    $("#infoSheetBackdrop").classList.add("open");
+  }
+  function openInfoSheet(item) {
+    $("#sheetTitle").textContent = item.title || item.key;
+    $("#sheetKey").textContent = `${item.sourceFile} [${item.section}] · ${item.key} = ${item.value}`;
+    $("#sheetDesc").textContent = item.desc || item.key;
+    $("#sheetMeta").textContent = item.envHint ? `对应环境变量：${item.envHint}` : `来源：${item.sourceFile}`;
+    $("#sheetRisk").textContent = `当前值：${item.value}`;
+    $("#infoSheetBackdrop").classList.add("open");
+  }
+  $("#btnCloseSheet").onclick = () => $("#infoSheetBackdrop").classList.remove("open");
+  $("#infoSheetBackdrop").onclick = (e) => { if (e.target === $("#infoSheetBackdrop")) $("#infoSheetBackdrop").classList.remove("open"); };
+
+  function renderDynList() {
+    const q = ($("#dynSearch").value || "").trim().toLowerCase();
+    const box = $("#dynList");
+    box.innerHTML = "";
+    const filtered = DYN_ITEMS.filter((item) => {
+      if (dynSec !== "all") {
+        if (dynSec === "options") {
+          if (item.sourceFile !== "options.ini" && item.section !== "layer") return false;
+        } else if (item.section.toLowerCase() !== dynSec.toLowerCase()) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return item.key.toLowerCase().includes(q) || (item.title || "").toLowerCase().includes(q) || (item.desc || "").toLowerCase().includes(q);
+    });
+    if (!filtered.length) {
+      box.innerHTML = `<div class="lg-well" style="padding:18px;text-align:center;color:var(--ink-muted);font-size:12.5px;">未找到匹配的 INI 参数或环境变量</div>`;
+      return;
+    }
+    filtered.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div class="cfg-row-title">
+            <span>${item.title || item.key}</span>
+            <button type="button" class="info-dot" aria-label="查看参数详情" title="查看详细说明">i</button>
+          </div>
+          <div class="item-sub">[${item.section}] ${item.key}${item.envHint ? ` · ${item.envHint}` : ""}</div>
+        </div>
+        <div class="inline-edit-group"></div>`;
+      row.querySelector(".info-dot").onclick = () => openInfoSheet(item);
+      const ctrl = row.querySelector(".inline-edit-group");
+
+      const allowed = item.allowed || [];
+      if (allowed.length >= 2 && allowed.length <= 4) {
+        const seg = document.createElement("div");
+        seg.className = "mini-seg";
+        allowed.forEach((c) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = c;
+          b.classList.toggle("active", String(item.value).toLowerCase() === String(c).toLowerCase());
+          b.onclick = () => {
+            item.value = c;
+            renderDynList();
+            toast(`${item.key} → ${c}`);
+          };
+          seg.appendChild(b);
+        });
+        ctrl.appendChild(seg);
+      } else if (allowed.length > 4) {
+        const sel = document.createElement("select");
+        sel.className = "glass-select";
+        sel.style.height = "30px";
+        allowed.forEach((c) => {
+          const op = document.createElement("option");
+          op.value = c; op.textContent = c;
+          if (String(item.value).toLowerCase() === String(c).toLowerCase()) op.selected = true;
+          sel.appendChild(op);
+        });
+        sel.onchange = () => { item.value = sel.value; toast(`${item.key} → ${sel.value}`); };
+        ctrl.appendChild(sel);
+      } else {
+        const inp = document.createElement("input");
+        inp.className = "glass-input inline-val-input";
+        inp.value = item.value;
+        inp.onchange = () => { item.value = inp.value.trim() || "default"; toast(`${item.key} → ${item.value}`); };
+        ctrl.appendChild(inp);
+      }
+      box.appendChild(row);
+    });
+  }
+  $("#dynSearch").oninput = renderDynList;
+  $$("#dynSecFilter .pill-filter-btn").forEach((b) => {
+    b.onclick = () => {
+      dynSec = b.dataset.sec;
+      $$("#dynSecFilter .pill-filter-btn").forEach((x) => x.classList.toggle("active", x === b));
+      renderDynList();
+    };
+  });
+  $("#btnAddEnvToggle").onclick = () => {
+    const row = $("#addEnvRow");
+    row.style.display = row.style.display === "none" ? "flex" : "none";
+  };
+  $("#btnAddEnvConfirm").onclick = async () => {
+    const k = $("#inpEnvKey").value.trim().toUpperCase();
+    const v = $("#inpEnvVal").value.trim() || "1";
+    if (!k) return toast("请输入环境变量名（如 LARP_OWNED_SLAB）");
+    const exist = DYN_ITEMS.find((x) => x.key.toUpperCase() === k);
+    if (exist) { exist.value = v; }
+    else {
+      DYN_ITEMS.unshift({ sourceFile: "env", section: "Env", key: k, title: `环境变量 (${k})`, value: v, allowed: [], desc: "用户手动追加的 LARP_* 环境变量，启动 LarpCity 时立即生效。", envHint: k });
+    }
+    if (isDesktop) await hostCall("dyn.addEnv", { name: k, value: v });
+    $("#inpEnvKey").value = ""; $("#inpEnvVal").value = ""; $("#addEnvRow").style.display = "none";
+    dynSec = "Env";
+    $$("#dynSecFilter .pill-filter-btn").forEach((x) => x.classList.toggle("active", x.dataset.sec === "Env"));
+    renderDynList();
+    toast(`已添加 ${k}=${v}`);
+  };
+  $("#btnTranslateDyn").onclick = async () => {
+    if (!isDesktop) return toast("浏览器预览模式 · 桌面版可调用免费 API 自动补全中文说明");
+    const btn = $("#btnTranslateDyn");
+    btn.disabled = true;
+    toast("正在翻译未汉化配置项...");
+    try {
+      const res = await hostCall("dyn.translateMissing");
+      if (res?.state) hydrateAppState(res.state);
+      else if (res?.dynItems) { DYN_ITEMS = res.dynItems; renderDynList(); }
+      toast(res?.msg || "翻译完成");
+    } catch (e) { toast(`翻译失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnOpenDynIni").onclick = () => isDesktop ? hostCall("dyn.openIni") : toast("请用记事本打开 settings.ini");
+
+  // --- COMPLETE 47-KEY XBOX GTA6 + SIXM KEYMAP ---
+  function collectKeyPayload() {
+    const bindings = {};
+    const sixm = { menuKey: "INSERT", consoleKey: "HOME", rideKey: "K" };
+    keyBindings.forEach((k) => {
+      if (k.key === "sixm_menu_key") sixm.menuKey = k.val;
+      else if (k.key === "sixm_console_key") sixm.consoleKey = k.val;
+      else if (k.key === "sixm_ride_key") sixm.rideKey = k.val;
+      else bindings[k.key] = k.val;
+    });
+    return {
+      profile: keyPreset,
+      sensitivity: $("#inpKeySens").value.trim() || "1.0",
+      adsSensitivity: $("#inpKeyAdsSens").value.trim() || "1.0",
+      walkScale: $("#inpKeyWalkScale").value.trim() || "0.4",
+      stickDragRange: $("#inpKeyDragRange").value.trim() || "400",
+      keyboardDriving: $("#chkKeyDriving").checked,
+      vehicleAutoCenter: $("#chkAutoCenter").checked,
+      invertY: $("#chkInvertY").checked,
+      wheelInvert: $("#chkWheelInvert").checked,
+      lmbMelee: $("#chkLmbMelee").checked,
+      flightMouse: $("#chkFlightMouse").checked,
+      bindings,
+      sixm
+    };
+  }
+
+  function formatKeyToken(e) {
+    if (e.type === "mousedown") return ["MOUSE1", "MOUSE3", "MOUSE2", "MOUSE4", "MOUSE5"][e.button] || `MOUSE${e.button + 1}`;
+    if (e.location === KeyboardEvent.DOM_KEY_LOCATION_NUMPAD) {
+      if (e.key >= "0" && e.key <= "9") return `NUM${e.key}`;
+      if (e.key === "+") return "NUMADD";
+      if (e.key === "-") return "NUMSUBTRACT";
+    }
+    const k = e.key;
+    if (k === " ") return "SPACE";
+    if (k === "Control") return "CTRL";
+    if (k === "Shift") return "SHIFT";
+    if (k === "Alt") return "ALT";
+    if (k === "CapsLock") return "CAPSLOCK";
+    if (k === "ArrowUp") return "UP";
+    if (k === "ArrowDown") return "DOWN";
+    if (k === "ArrowLeft") return "LEFT";
+    if (k === "ArrowRight") return "RIGHT";
+    if (k === "Escape") return "ESC";
+    return k.length === 1 ? k.toUpperCase() : k.toUpperCase();
+  }
+
+  function renderKeyList() {
+    const q = ($("#keySearch").value || "").trim().toLowerCase();
+    const box = $("#keyList");
+    box.innerHTML = "";
+    const filtered = keyBindings.filter((k) => {
+      if (keyCat !== "all" && k.cat !== keyCat) return false;
+      if (!q) return true;
+      return k.key.toLowerCase().includes(q) || k.label.toLowerCase().includes(q)
+        || k.xbox.toLowerCase().includes(q) || k.val.toLowerCase().includes(q) || k.hint.toLowerCase().includes(q);
+    });
+    if (!filtered.length) {
+      box.innerHTML = `<div class="lg-well" style="padding:16px;text-align:center;color:var(--ink-muted);font-size:12px;">没有匹配的动作或 Xbox 按键</div>`;
+      return;
+    }
+    filtered.forEach((k) => {
+      const row = document.createElement("div");
+      row.className = "item-row";
+      const isRec = recordingKeyId === k.key;
+      const isRep = isRec && recordingMode === "replace";
+      const isAdd = isRec && recordingMode === "append";
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div class="cfg-row-title">
+            <span>${k.label}</span>
+            <span class="xbox-tag">${k.xbox}</span>
+          </div>
+          <div class="item-sub">${k.key} · ${k.hint}</div>
+        </div>
+        <div class="inline-edit-group">
+          <span class="keycap">${k.val || "none"}</span>
+          <button type="button" class="quiet-btn key-rec-btn ${isRep ? "listening" : ""}" style="height:28px;padding:0 11px;font-size:11.5px;">${isRep ? "请按键..." : "录制"}</button>
+          <button type="button" class="key-add-btn ${isAdd ? "listening" : ""}" title="追加备用键（逗号分隔，如 F, E）" aria-label="追加备用键">${isAdd ? "…" : "+"}</button>
+          <button type="button" class="key-clr-btn" title="清空绑定为 none" aria-label="清空绑定">×</button>
+        </div>`;
+      row.querySelector(".key-rec-btn").onclick = (ev) => {
+        ev.stopPropagation();
+        const same = recordingKeyId === k.key && recordingMode === "replace";
+        recordingKeyId = same ? null : k.key;
+        recordingMode = "replace";
+        $("#keyStatusHint").textContent = recordingKeyId ? `正在覆盖录制【${k.label}】(${k.xbox})：请按键盘或鼠标 1~5 键` : "支持键盘 / 小键盘 / 鼠标 1~5 键录制";
+        renderKeyList();
+      };
+      row.querySelector(".key-add-btn").onclick = (ev) => {
+        ev.stopPropagation();
+        const same = recordingKeyId === k.key && recordingMode === "append";
+        recordingKeyId = same ? null : k.key;
+        recordingMode = "append";
+        $("#keyStatusHint").textContent = recordingKeyId ? `正在为【${k.label}】追加备用键：请按键盘或鼠标 1~5 键` : "支持键盘 / 小键盘 / 鼠标 1~5 键录制";
+        renderKeyList();
+      };
+      row.querySelector(".key-clr-btn").onclick = (ev) => {
+        ev.stopPropagation();
+        k.val = "none";
+        if (recordingKeyId === k.key) { recordingKeyId = null; recordingMode = "replace"; }
+        renderKeyList();
+        toast(`${k.label} 已设为 none`);
+      };
+      box.appendChild(row);
+    });
+  }
+
+  function finishKeyCapture(e) {
+    if (!recordingKeyId) return;
+    if (e.type === "keydown" && e.key === "Escape") {
+      e.preventDefault();
+      recordingKeyId = null;
+      recordingMode = "replace";
+      $("#keyStatusHint").textContent = "已取消录制";
+      renderKeyList();
+      return;
+    }
+    if (e.type === "keydown" && e.key === "Delete") {
+      e.preventDefault();
+      const target = keyBindings.find((x) => x.key === recordingKeyId);
+      if (target) { target.val = "none"; toast(`${target.label} 已清空`); }
+      recordingKeyId = null;
+      recordingMode = "replace";
+      $("#keyStatusHint").textContent = "支持键盘 / 小键盘 / 鼠标 1~5 键录制";
+      renderKeyList();
+      return;
+    }
+    e.preventDefault();
+    const token = formatKeyToken(e);
+    const target = keyBindings.find((x) => x.key === recordingKeyId);
+    if (target) {
+      if (recordingMode === "append" && target.val && target.val.toLowerCase() !== "none") {
+        const parts = target.val.split(",").map((s) => s.trim()).filter((s) => s && s.toLowerCase() !== "none");
+        if (!parts.includes(token)) parts.push(token);
+        target.val = parts.join(", ");
+      } else {
+        target.val = token;
+      }
+      toast(`${target.label} (${target.xbox}) → ${target.val}`);
+    }
+    recordingKeyId = null;
+    recordingMode = "replace";
+    $("#keyStatusHint").textContent = "支持键盘 / 小键盘 / 鼠标 1~5 键录制";
+    renderKeyList();
+  }
+  window.addEventListener("keydown", finishKeyCapture, true);
+  window.addEventListener("mousedown", (e) => {
+    if (!recordingKeyId || e.target.closest(".key-rec-btn") || e.target.closest(".key-add-btn") || e.target.closest(".key-clr-btn")) return;
+    finishKeyCapture(e);
+  }, true);
+
+  $("#keySearch").oninput = renderKeyList;
+  $$("#keyCatFilter .pill-filter-btn").forEach((b) => {
+    b.onclick = () => {
+      keyCat = b.dataset.cat;
+      $$("#keyCatFilter .pill-filter-btn").forEach((x) => x.classList.toggle("active", x === b));
+      renderKeyList();
+    };
+  });
+  $$("#keyPresetFilter .pill-filter-btn").forEach((b) => {
+    b.onclick = () => {
+      keyPreset = b.dataset.preset;
+      $$("#keyPresetFilter .pill-filter-btn").forEach((x) => x.classList.toggle("active", x === b));
+      keyBindings.forEach((k) => {
+        if (keyPreset === "modern") k.val = k.modern;
+        else if (keyPreset === "safe") k.val = k.cat === "sixm" ? k.classic : k.classic;
+        else k.val = k.classic;
+      });
+      if (keyPreset === "safe") {
+        keyCat = "sixm";
+        $$("#keyCatFilter .pill-filter-btn").forEach((x) => x.classList.toggle("active", x.dataset.cat === "sixm"));
+      }
+      recordingKeyId = null;
+      renderKeyList();
+      toast(keyPreset === "modern" ? "已套用现代 FPS 预设 (Shift 跑 / Space 跳)" : (keyPreset === "safe" ? "已切换 SixM 联机防冲突热键" : "已套用经典 PC 预设"));
+    };
+  });
+  $("#btnToggleKeyAdv").onclick = () => {
+    const open = !$("#keyAdvPanel").classList.contains("open");
+    $("#keyAdvPanel").classList.toggle("open", open);
+    $("#keyList").style.maxHeight = open ? "170px" : "278px";
+  };
+  $("#btnOpenKeyIni").onclick = () => isDesktop ? hostCall("keys.openIni") : toast("已定位 Larp\\controls.ini");
+  $("#btnResetKeys").onclick = async () => {
+    if (isDesktop) {
+      const res = await hostCall("keys.applyPreset", { preset: keyPreset === "modern" ? "modern" : "classic" });
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "已还原默认键位");
+      return;
+    }
+    keyBindings.forEach((k) => { k.val = keyPreset === "modern" ? k.modern : k.classic; });
+    renderKeyList();
+    toast("已还原预设键位");
+  };
+
+  // --- DRAWER & OSD ---
+  function toggleDrawer(open) {
+    $("#drawerBackdrop").classList.toggle("open", open);
+    $("#drawer").classList.toggle("open", open);
+  }
+  $("#btnDrawer").onclick = () => toggleDrawer(true);
+  $("#btnCloseDrawer").onclick = () => toggleDrawer(false);
+  $("#drawerBackdrop").onclick = () => toggleDrawer(false);
+  $("#btnOpenFullCfg").onclick = () => { toggleDrawer(false); switchView("config"); };
+  $("#btnSelectGameDir").onclick = async () => isDesktop ? toast((await hostCall("launch.selectGameDir"))?.msg || "已更新游戏目录") : toast("桌面版可浏览选择游戏根目录");
+  $("#chkLight").onchange = (e) => {
+    const theme = e.target.checked ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem("larp_theme", theme); } catch {}
+  };
+  $("#chkReduce").onchange = (e) => {
+    const val = String(e.target.checked);
+    document.documentElement.setAttribute("data-reduced-transparency", val);
+    try { localStorage.setItem("larp_reduce", val); } catch {}
+  };
+  $("#btnPackLogs").onclick = async () => isDesktop ? toast((await hostCall("logs.pack"))?.msg || "日志已打包") : toast("已打包日志至 Larp\\logs\\larp-logs.zip");
+
+  const osd = $("#osdPill");
+  $("#btnOsd").onclick = async () => {
+    const on = !osd.classList.contains("visible");
+    osd.classList.toggle("visible", on);
+    $("#btnOsd").classList.toggle("is-on", on);
+    if (isDesktop) await hostCall("osd.toggle", { enabled: on });
+  };
+  osd.ondblclick = () => { osd.style.left = "auto"; osd.style.top = "78px"; osd.style.right = "32px"; };
+  let drag = false, dx = 0, dy = 0;
+  osd.onpointerdown = (e) => {
+    drag = true;
+    const r = osd.getBoundingClientRect();
+    dx = e.clientX - r.left; dy = e.clientY - r.top;
+    osd.style.right = "auto";
+    osd.setPointerCapture(e.pointerId);
+  };
+  osd.onpointermove = (e) => {
+    if (!drag) return;
+    osd.style.left = `${Math.max(12, Math.min(innerWidth - osd.offsetWidth - 12, e.clientX - dx))}px`;
+    osd.style.top = `${Math.max(12, Math.min(innerHeight - osd.offsetHeight - 12, e.clientY - dy))}px`;
+  };
+  osd.onpointerup = () => { drag = false; };
+
+  // Hydrate full live state from C# WebUiBridge
+  function hydrateAppState(s) {
+    if (!s) return;
+    if (s.versionLabel) $(".wordmark-ver").textContent = s.versionLabel.replace("LarpCity ", "");
+    if (s.hardwareProfile) hardwareProfile = s.hardwareProfile;
+    if (s.gpuVendor) gpuVendor = s.gpuVendor;
+    if (typeof s.vramGb === "number" && s.vramGb > 0) detectedVramGb = s.vramGb;
+    if (s.hwSummary) {
+      $("#hwStripTitle").textContent = `自动检测：${s.hwSummary}`;
+      $("#drawerHwTitle").textContent = s.hwSummary;
+    }
+    if (s.hwSub) $("#hwStripSub").textContent = s.hwSub;
+    if (s.opt) {
+      Object.assign(optState, s.opt);
+      syncOptToDynAndUi();
+    }
+    if (typeof s.multiplayerEnabled === "boolean") setOnlineMode(s.multiplayerEnabled);
+    if (typeof s.isGameRunning === "boolean") { isGameRunning = s.isGameRunning; updateLaunchButtonText(); }
+    if (Array.isArray(s.dynItems) && s.dynItems.length) {
+      DYN_ITEMS = s.dynItems;
+      renderDynList();
+    }
+    if (s.controls) {
+      keyPreset = s.controls.profile === "modern" ? "modern" : "classic";
+      $$("#keyPresetFilter .pill-filter-btn").forEach((b) => b.classList.toggle("active", b.dataset.preset === keyPreset));
+      $("#inpKeySens").value = s.controls.sensitivity || "1.0";
+      $("#inpKeyAdsSens").value = s.controls.adsSensitivity || "1.0";
+      $("#inpKeyWalkScale").value = s.controls.walkScale || "0.4";
+      $("#inpKeyDragRange").value = s.controls.stickDragRange || "400";
+      $("#chkKeyDriving").checked = s.controls.keyboardDriving !== false;
+      $("#chkAutoCenter").checked = s.controls.vehicleAutoCenter !== false;
+      $("#chkInvertY").checked = !!s.controls.invertY;
+      $("#chkWheelInvert").checked = !!s.controls.wheelInvert;
+      $("#chkLmbMelee").checked = !!s.controls.lmbMelee;
+      $("#chkFlightMouse").checked = !!s.controls.flightMouse;
+      const map = s.controls.bindings || {};
+      const sixm = s.controls.sixm || {};
+      keyBindings.forEach((k) => {
+        if (k.key === "sixm_menu_key" && sixm.menuKey) k.val = sixm.menuKey;
+        else if (k.key === "sixm_console_key" && sixm.consoleKey) k.val = sixm.consoleKey;
+        else if (k.key === "sixm_ride_key" && sixm.rideKey) k.val = sixm.rideKey;
+        else if (map[k.key] !== undefined) k.val = map[k.key];
+      });
+      renderKeyList();
+      $("#mpHotkeyHint").textContent = `已自动配置零冲突热键：${sixm.menuKey || "INSERT"} 选服 · ${sixm.consoleKey || "HOME"} 控制台 · ${sixm.rideKey || "K"} 搭车`;
+    }
+    if (Array.isArray(s.rooms)) { cachedRooms = s.rooms; renderRooms(); }
+    if (typeof s.playerName === "string" && s.playerName) $("#inpPlayerName").value = s.playerName;
+    if (s.sixmStatusMeta) $("#mpBridgeMeta").textContent = s.sixmStatusMeta;
+    if (s.serverName) $("#inpHostName").value = s.serverName;
+    if (typeof s.serverRunning === "boolean") {
+      $("#hostDot").style.background = s.serverRunning ? "var(--dot-ready)" : "var(--ink-muted)";
+      $("#hostStatusMeta").textContent = s.serverRunning ? "运行中 · 私服在线" : "未启动 · 自动穿透准备就绪";
+      $("#btnStopHost").style.display = s.serverRunning ? "inline-flex" : "none";
+      $("#btnStartHost").textContent = s.serverRunning ? "重启房间" : "一键开房";
+    }
+    if (typeof s.srvConsole === "string" && s.srvConsole.trim()) {
+      const pre = $("#srvConsolePre");
+      pre.textContent = s.srvConsole.trim();
+      pre.scrollTop = pre.scrollHeight;
+    }
+    if (s.commitInfo) {
+      const ci = s.commitInfo;
+      $("#pageFileBanner").style.display = ci.isLowPageFile ? "flex" : "none";
+      if (ci.isLowPageFile) {
+        $("#pageFileText").textContent = `检测到分页文件仅 ${ci.pageFileTotalGb} GB（系统提交上限 ${ci.commitLimitGb} GB / 已用 ${ci.commitUsedGb} GB）；建议设为“系统管理的大小”或 ≥16 GB，避免满显存时分配失败闪退。`;
+      }
+    }
+    if (Array.isArray(s.saves)) { cachedSaves = s.saves; renderSaves(); }
+    if (Array.isArray(s.releases)) { cachedReleases = s.releases; }
+    if (Array.isArray(s.snapshots)) { cachedSnapshots = s.snapshots; }
+    renderReleasesAndSnapshots();
+    if (typeof s.hasUpdate === "boolean") $("#updBadgeDot").style.display = s.hasUpdate ? "inline-block" : "none";
+    if (s.updHeadline) $("#updHeadline").textContent = s.updHeadline;
+    if (s.updSubline) $("#updSubline").textContent = s.updSubline;
+    if (s.selectedDetail) applyReleaseDetailUi(s.selectedDetail);
+    if (s.sixmClientVer) $("#sixmClientVer").textContent = `SixM 联机组件 · ${s.sixmClientVer}`;
+    if (s.launcherUpdate) {
+      const lu = s.launcherUpdate;
+      cachedLauncherUpdate = lu;
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.0";
+      const btnL = $("#btnUpdLauncher");
+      if (lu.hasUpdate && lu.latestVersion) {
+        $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;
+        $("#launcherVerSub").textContent = lu.notesSummary || `GitHub 自动发版 (${s.launcherRepo || "kxbqn03/larpcity-launcher"}) · 含 SHA-256 校验`;
+        btnL.textContent = "更新并重启";
+        btnL.className = "cta-pearl sm";
+        btnL.style.height = "30px";
+        btnL.style.padding = "0 12px";
+        btnL.style.fontSize = "11.5px";
+      } else {
+        $("#launcherVerTitle").textContent = `启动器本体 · ${curVer}`;
+        $("#launcherVerSub").textContent = lu.latestVersion && lu.latestVersion !== curVer
+          ? `远程版本 ${lu.latestVersion} · GitHub 自动发版 · SHA-256 校验`
+          : `已是最新 (${curVer}) · GitHub 自动发版 (${s.launcherRepo || "kxbqn03/larpcity-launcher"})`;
+        btnL.textContent = "检测";
+        btnL.className = "quiet-btn";
+        btnL.style.height = "30px";
+        btnL.style.padding = "0 12px";
+        btnL.style.fontSize = "11.5px";
+      }
+    }
+  }
+
+  function handleHostMessage(rawData) {
+    const msg = typeof rawData === "string" ? JSON.parse(rawData) : rawData;
+    if (!msg) return;
+    if (msg.type === "res" && msg.id && rpcPending.has(msg.id)) {
+      const { resolve, reject } = rpcPending.get(msg.id);
+      rpcPending.delete(msg.id);
+      if (msg.ok) resolve(msg.data || {});
+      else reject(new Error(msg.error || "Host error"));
+      return;
+    }
+    if (msg.type === "telemetry" && msg.data) {
+      const d = msg.data;
+      if (d.gpuTemp !== undefined) {
+        $("#statTemp").textContent = d.gpuTemp;
+        $("#osdGpu").textContent = d.gpuTemp;
+      }
+      if (d.vramText) {
+        $("#statVram").textContent = d.vramText;
+        $("#osdMem").textContent = d.vramText;
+      }
+      if (d.cachePct) $("#statCache").textContent = d.cachePct;
+      if (d.fpsText) $("#osdFps").textContent = d.fpsText;
+      if (typeof d.isGameRunning === "boolean" && d.isGameRunning !== isGameRunning) {
+        isGameRunning = d.isGameRunning;
+        updateLaunchButtonText();
+      }
+      if (d.playLogTail) $("#logWellPre").textContent = d.playLogTail;
+    } else if (msg.type === "updateProgress" && msg.data) {
+      $("#updProgBox").style.display = "block";
+      $("#updProgFill").style.width = `${Math.min(100, Math.round(msg.data.percent || 0))}%`;
+      $("#updProgPct").textContent = `${Math.round(msg.data.percent || 0)}%`;
+      $("#updProgLabel").textContent = msg.data.label || "正在处理...";
+    } else if (msg.type === "stateSync" && msg.data) {
+      hydrateAppState(msg.data);
+    } else if (msg.type === "serverConsole" && typeof msg.data === "string") {
+      const pre = $("#srvConsolePre");
+      const lines = (pre.textContent ? `${pre.textContent}\n${msg.data}` : msg.data).split("\n");
+      if (lines.length > 160) lines.splice(0, lines.length - 160);
+      pre.textContent = lines.join("\n");
+      pre.scrollTop = pre.scrollHeight;
+    } else if (msg.type === "crashDiag" && msg.data) {
+      const d = msg.data;
+      openSimpleSheet(
+        d.title || "LarpCity 运行诊断",
+        d.code || "非零退出诊断",
+        `${d.cause || ""}\n\n建议操作：\n${d.suggestion || ""}`,
+        "LarpCity 自动崩溃诊断"
+      );
+    } else if (msg.type === "toast" && msg.data) {
+      toast(msg.data);
+    }
+  }
+
+  if (isDesktop) {
+    window.__larpDispatch = handleHostMessage;
+    if (Array.isArray(window.__larpQueue) && window.__larpQueue.length) {
+      const q = window.__larpQueue.splice(0);
+      q.forEach((m) => { try { handleHostMessage(m); } catch {} });
+    }
+    if (window.chrome && window.chrome.webview && window.chrome.webview.addEventListener) {
+      window.chrome.webview.addEventListener("message", (ev) => handleHostMessage(ev.data));
+    }
+  } else {
+    $("#updBadgeDot").style.display = "inline-block";
+    setInterval(() => {
+      const t = Math.round(52 + Math.random() * 2);
+      const fps = (57 + Math.random() * 3).toFixed(1);
+      $("#statTemp").textContent = `${t}°C`;
+      $("#osdGpu").textContent = `${t}°C`;
+      $("#osdFps").textContent = `${fps} FPS`;
+    }, 1600);
+  }
+
+  // Init & Query Support
+  document.documentElement.classList.add("booting");
+  const qp = new URLSearchParams(location.search);
+  try {
+    const savedTheme = localStorage.getItem("larp_theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      $("#chkLight").checked = savedTheme === "light";
+      document.documentElement.setAttribute("data-theme", savedTheme);
+    }
+    const savedReduce = localStorage.getItem("larp_reduce") === "true";
+    if (savedReduce) {
+      $("#chkReduce").checked = true;
+      document.documentElement.setAttribute("data-reduced-transparency", "true");
+    }
+  } catch {}
+  setSlide(0);
+  setOnlineMode(true);
+  renderRooms();
+  syncOptToDynAndUi();
+  renderDynList();
+  renderKeyList();
+  renderReleasesAndSnapshots();
+
+  if (qp.get("theme") === "light") {
+    $("#chkLight").checked = true;
+    document.documentElement.setAttribute("data-theme", "light");
+  } else if (qp.get("theme") === "dark") {
+    $("#chkLight").checked = false;
+    document.documentElement.setAttribute("data-theme", "dark");
+  }
+  if (qp.get("view")) switchView(qp.get("view"));
+  if (qp.get("sub")) switchCfgSub(qp.get("sub"));
+  if (qp.get("drawer") === "1") toggleDrawer(true);
+  if (qp.get("osd") === "1") $("#btnOsd").click();
+
+  if (isDesktop) {
+    let readySent = false;
+    const signalReady = () => {
+      if (readySent) return;
+      readySent = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => hostCall("ui.ready").catch(() => {})));
+    };
+    const imgWait = new Promise((resolve) => {
+      const img = new Image();
+      img.onload = img.onerror = () => resolve();
+      img.src = SLIDES[0];
+      setTimeout(resolve, 260);
+    });
+    const stateWait = hostCall("app.getState").then((res) => hydrateAppState(res)).catch(() => {});
+    Promise.all([stateWait, imgWait]).then(signalReady);
+    setTimeout(signalReady, 450);
+  }
+  requestAnimationFrame(() => document.documentElement.classList.remove("booting"));
+})();
+</script>
+</body>
+</html>

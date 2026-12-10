@@ -1,0 +1,8 @@
+/target
+*.exe
+*.old
+*.new
+*.log
+.env
+*.tmp
+dist/

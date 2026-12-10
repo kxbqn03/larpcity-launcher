@@ -1,0 +1,1626 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use percent_encoding::percent_decode_str;
+use serde_json::{json, Value};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+use crate::adaptive::{
+    build_full_dyn_items, discover_env_vars, read_options_ini, read_settings_ini,
+    run_adaptive_roundtrip_self_test, run_launch_matrix_self_test, run_sync_self_check,
+    save_dyn_items, sync_concrete_keys_to_settings_ini,
+};
+use crate::bridge::{
+    get_primary_lan_ipv4, get_public_ipv6_address, run_bridge_self_check, SixMLocalBridge,
+};
+use crate::config::{
+    apply_universal_auto_preset, config_to_opt_state, detect_gpu_tier, load_unified,
+    opt_state_to_config, save_unified,
+};
+use crate::controls::{run_controls_roundtrip_self_test, ControlsIniManager, KEY_DEFS};
+use crate::game_runner::{
+    apply_nv_profile_1024, backup_saves_snapshot, check_nv_profile, compute_prewarm_pct,
+    count_disk_blobs, export_saves_zip, import_saves_zip, is_larp_running, list_saves,
+    pack_logs_zip, parse_log_telemetry, read_larp_version_label, read_log_tail_shared,
+    restore_save_snapshot, run_crash_diag_self_check, spawn_larp_process, stop_larp_processes,
+    write_game_dir, BlobScanState,
+};
+use crate::hardware::{
+    get_system_commit_info, parse_play_log_metrics, probe_static_hardware_info, HardwareMonitor,
+};
+use crate::osd::OsdOverlay;
+use crate::self_update;
+use crate::sixm::{run_sixm_self_check, start_server_process, SixMManager, SixmServerHandle};
+use crate::translator::ConfigTranslator;
+use crate::tunnel::{run_tunnel_self_check, SixMPublicTunnel};
+use crate::types::{
+    ControlsPayload, DynConfigItem, EventCallback, LauncherConfig, ReleaseDetail, ReleaseSummary,
+    SixmHotkeys, UpdateChannel,
+};
+use crate::version::{compare_version_tags, read_current_build_info, VersionManager};
+
+pub const EMBEDDED_HTML: &[u8] = include_bytes!("../resources/larpcity-liquid-glass.html");
+
+#[derive(Debug, Clone)]
+pub enum HostAction {
+    EmitWebJson(String),
+    RevealWindow,
+    DragWindow,
+    ResizeWindow(u32),
+    MinimizeWindow,
+    ToggleMaxWindow,
+    CloseWindow,
+}
+
+pub type HostActionSender = Arc<dyn Fn(HostAction) + Send + Sync>;
+
+pub struct AppCore {
+    pub larp_root: PathBuf,
+    pub cfg: Mutex<LauncherConfig>,
+    pub version_mgr: Mutex<VersionManager>,
+    pub sixm_mgr: SixMManager,
+    pub sixm_bridge: Arc<SixMLocalBridge>,
+    pub sixm_tunnel: Arc<SixMPublicTunnel>,
+    pub translator: Mutex<ConfigTranslator>,
+    pub controls: Mutex<ControlsIniManager>,
+    pub hardware: Arc<HardwareMonitor>,
+    pub osd: Mutex<Option<Arc<OsdOverlay>>>,
+    pub blob_scan: Arc<BlobScanState>,
+    pub sync_blob_count: AtomicUsize,
+    pub releases: Mutex<Vec<ReleaseSummary>>,
+    pub selected_detail: Mutex<Option<ReleaseDetail>>,
+    pub launcher_update: Mutex<Option<self_update::LauncherUpdateInfo>>,
+    pub has_remote_update: AtomicBool,
+    pub prewarm_complete: AtomicBool,
+    pub osd_manual_preview: AtomicBool,
+    pub update_cancel: Mutex<Arc<AtomicBool>>,
+    pub server_handle: Mutex<Option<SixmServerHandle>>,
+    pub last_claim_url: Mutex<String>,
+    pub last_public_addr: Mutex<String>,
+    pub hero_slide_count: usize,
+    pub emit: EventCallback,
+    pub host_sender: HostActionSender,
+}
+
+impl AppCore {
+    pub fn new(
+        larp_root: PathBuf,
+        skip_bg: bool,
+        host_sender: HostActionSender,
+    ) -> Arc<Self> {
+        let mut cfg = load_unified(&larp_root);
+        let has_any_cfg = larp_root.join("larpcity-ui-config.json").exists()
+            || larp_root.join("rx6750gre-ui-config.json").exists()
+            || larp_root.join("rtx4060-ui-config.json").exists();
+        let (_, gpu, vram_mb) = probe_static_hardware_info();
+        let tier_info = detect_gpu_tier(&gpu, vram_mb);
+        if !has_any_cfg && !gpu.is_empty() && !cfg.unknown_fields.contains_key("manual_profile") {
+            apply_universal_auto_preset(&mut cfg, &gpu, vram_mb, "cool_60");
+        }
+        let chan = if cfg.hardware_profile == "nvidia_rtx4060" {
+            UpdateChannel::Nvidia
+        } else if has_any_cfg {
+            UpdateChannel::Amd
+        } else {
+            tier_info.channel
+        };
+
+        let sender_for_emit = host_sender.clone();
+        let emit: EventCallback = Arc::new(move |event_name: &str, data: Value| {
+            let payload = json!({ "type": event_name, "data": data });
+            if let Ok(json_str) = serde_json::to_string(&payload) {
+                sender_for_emit(HostAction::EmitWebJson(json_str));
+            }
+        });
+
+        let hero_slide_count = count_hero_slides(&larp_root);
+        let blob_scan = Arc::new(BlobScanState::new());
+        let initial_blobs = if skip_bg { count_disk_blobs(&larp_root) } else { 0 };
+
+        let core = Arc::new(Self {
+            larp_root: larp_root.clone(),
+            cfg: Mutex::new(cfg.clone()),
+            version_mgr: Mutex::new(VersionManager::new(&larp_root, chan)),
+            sixm_mgr: SixMManager::new(&larp_root),
+            sixm_bridge: Arc::new(SixMLocalBridge::new(&larp_root)),
+            sixm_tunnel: Arc::new(SixMPublicTunnel::new(&larp_root)),
+            translator: Mutex::new(ConfigTranslator::new(&larp_root)),
+            controls: Mutex::new(ControlsIniManager::new(&larp_root)),
+            hardware: Arc::new(HardwareMonitor::new()),
+            osd: Mutex::new(None),
+            blob_scan,
+            sync_blob_count: AtomicUsize::new(initial_blobs),
+            releases: Mutex::new(Vec::new()),
+            selected_detail: Mutex::new(None),
+            launcher_update: Mutex::new(None),
+            has_remote_update: AtomicBool::new(false),
+            prewarm_complete: AtomicBool::new(false),
+            osd_manual_preview: AtomicBool::new(false),
+            update_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            server_handle: Mutex::new(None),
+            last_claim_url: Mutex::new(String::new()),
+            last_public_addr: Mutex::new(String::new()),
+            hero_slide_count,
+            emit,
+            host_sender,
+        });
+
+        if !skip_bg {
+            core.start_background_services();
+        }
+        core
+    }
+
+    pub fn ensure_osd(&self) -> Arc<OsdOverlay> {
+        let mut guard = self.osd.lock().unwrap();
+        if let Some(o) = guard.as_ref() {
+            return o.clone();
+        }
+        let cfg = self.cfg.lock().unwrap().clone();
+        let o = Arc::new(OsdOverlay::new());
+        o.apply_config(&cfg.osd_style, &cfg.osd_corner, cfg.osd_opacity);
+        *guard = Some(o.clone());
+        o
+    }
+
+    pub fn toggle_osd_from_hotkey(&self) {
+        let enabled_now = {
+            let mut cfg = self.cfg.lock().unwrap();
+            cfg.osd_enabled = !cfg.osd_enabled;
+            let _ = save_unified(&self.larp_root, &cfg);
+            cfg.osd_enabled
+        };
+        self.osd_manual_preview.store(enabled_now, Ordering::Relaxed);
+        let o = self.ensure_osd();
+        o.update_telemetry(&self.hardware.latest_snapshot());
+        o.set_visible(enabled_now);
+        (self.emit)("toast", json!(if enabled_now { "性能浮窗已开启 (Alt+F12)" } else { "性能浮窗已隐藏" }));
+    }
+
+    fn start_background_services(self: &Arc<Self>) {
+        // 1. Hardware snapshot listener -> updates OSD & pushes WebView2 1Hz telemetry
+        let weak = Arc::downgrade(self);
+        self.hardware.add_snapshot_listener(Arc::new(move |snap| {
+            let Some(app) = weak.upgrade() else { return };
+            let log_path = app.larp_root.join("logs").join("play.log");
+            let lm = parse_play_log_metrics(&log_path);
+            let tail_lines = read_log_tail_shared(&log_path, 40);
+            let lt = parse_log_telemetry(&tail_lines);
+            let running = is_larp_running();
+
+            let mut snap_mut = snap.clone();
+            snap_mut.fps = lm.fps.or(lt.fps);
+            snap_mut.larp_vram_mb = lm.larp_vram_mb.or(lt.vram_used_mb);
+            if snap_mut.fps.is_some() {
+                app.hardware.update_game_metrics(snap_mut.fps, snap_mut.larp_vram_mb);
+            }
+            if lt.prewarm_complete {
+                app.prewarm_complete.store(true, Ordering::Relaxed);
+            }
+
+            // Update native Win32 OSD if active
+            let osd_want = app.cfg.lock().map(|c| c.osd_enabled).unwrap_or(false) && running
+                || app.osd_manual_preview.load(Ordering::Relaxed);
+            if let Some(o) = app.osd.lock().unwrap().as_ref() {
+                if osd_want {
+                    o.update_telemetry(&snap_mut);
+                    if !o.is_visible() {
+                        o.set_visible(true);
+                    }
+                } else if o.is_visible() {
+                    o.set_visible(false);
+                }
+            } else if osd_want {
+                let o = app.ensure_osd();
+                o.update_telemetry(&snap_mut);
+                o.set_visible(true);
+            }
+
+            // Push telemetry to WebView2
+            let gpu_t = snap_mut
+                .gpu_temp_c
+                .map(|t| format!("{t:.0}°C"))
+                .unwrap_or_else(|| {
+                    snap_mut
+                        .cpu_temp_c
+                        .map(|t| format!("{t:.0}°C"))
+                        .unwrap_or_else(|| "--".into())
+                });
+            let vram_t = snap_mut
+                .vram_used_mb
+                .or(snap_mut.larp_vram_mb)
+                .map(|mb| format!("{:.1}G", mb / 1024.0))
+                .unwrap_or_else(|| format!("{:.1}G", snap_mut.ram_used_gb));
+            let known_total = app.cfg.lock().map(|c| c.last_known_total_pipelines).unwrap_or(83912);
+            let blobs = app.sync_blob_count.load(Ordering::Relaxed).max(app.blob_scan.disk_blob_count());
+            let p_complete = app.prewarm_complete.load(Ordering::Relaxed);
+            let cache_pct = format!("{:.1}%", compute_prewarm_pct(blobs, known_total, p_complete));
+            let fps_text = snap_mut
+                .fps
+                .map(|f| format!("{f:.1} FPS"))
+                .unwrap_or_else(|| "-- FPS".into());
+            let tail = tail_lines.join("\n");
+
+            (app.emit)(
+                "telemetry",
+                json!({
+                    "gpuTemp": gpu_t,
+                    "vramText": vram_t,
+                    "cachePct": cache_pct,
+                    "fpsText": fps_text,
+                    "isGameRunning": running,
+                    "playLogTail": tail,
+                }),
+            );
+        }));
+        self.hardware.start();
+
+        // 2. Async blob scan off startup path
+        self.blob_scan.trigger_async_scan(
+            self.larp_root.clone(),
+            true,
+            Some(self.emit.clone()),
+        );
+
+        // 3. SixM local bridge
+        let bridge = self.sixm_bridge.clone();
+        let sixm_mgr_root = self.larp_root.clone();
+        let auto_check = self.cfg.lock().map(|c| c.auto_check_update).unwrap_or(true);
+        let core_clone = Arc::clone(self);
+        thread::spawn(move || {
+            if bridge.start() {
+                let mgr = SixMManager::new(&sixm_mgr_root);
+                let mut cs = mgr.read_client_settings();
+                if cs.use_local_bridge {
+                    let _ = mgr.save_client_settings(&cs, Some(&bridge.base_url()));
+                } else {
+                    cs.use_local_bridge = true;
+                    let _ = mgr.save_client_settings(&cs, Some(&bridge.base_url()));
+                }
+            }
+            if auto_check {
+                core_clone.silent_startup_update_check();
+            }
+        });
+    }
+
+    fn silent_startup_update_check(&self) {
+        let (inc_pre, proxy, cur_tag) = {
+            let cfg = self.cfg.lock().unwrap();
+            let cur = read_current_build_info(&self.larp_root).version_tag;
+            (cfg.include_prerelease, cfg.update_proxy.clone(), cur)
+        };
+        let rels_res = {
+            let vm = self.version_mgr.lock().unwrap();
+            vm.fetch_releases(inc_pre, &proxy)
+        };
+        let mut larp_new = false;
+        if let Ok(rels) = rels_res {
+            if let Some(first) = rels.first() {
+                let first_tag = first.tag.clone();
+                larp_new = compare_version_tags(&first_tag, &cur_tag).is_gt();
+                let detail = {
+                    let vm = self.version_mgr.lock().unwrap();
+                    vm.fetch_release_detail(&first_tag, &proxy).ok()
+                };
+                *self.releases.lock().unwrap() = rels;
+                if let Some(d) = detail {
+                    *self.selected_detail.lock().unwrap() = Some(d);
+                }
+            }
+        }
+        let mut sixm_new = false;
+        if let Ok((latest_sixm, _, _)) = crate::sixm::check_remote_latest(Some(&proxy)) {
+            let cur_sixm = self.sixm_mgr.read_installed_client_tag();
+            if cur_sixm == "未安装" || crate::sixm::compare_sixm_tags(&latest_sixm, &cur_sixm).is_gt() {
+                sixm_new = true;
+            }
+        }
+        let lu = self_update::check_launcher_update(&proxy);
+        let launcher_new = lu.has_update;
+        *self.launcher_update.lock().unwrap() = Some(lu);
+        self.has_remote_update.store(larp_new || sixm_new || launcher_new, Ordering::Relaxed);
+        (self.emit)("stateSync", self.build_web_app_state());
+    }
+
+    pub fn build_web_app_state(&self) -> Value {
+        let cfg = self.cfg.lock().unwrap().clone();
+        let cur = read_current_build_info(&self.larp_root);
+        let version_label = read_larp_version_label(&self.larp_root);
+        let (cpu, gpu, vram_mb) = probe_static_hardware_info();
+        let tier_info = detect_gpu_tier(&gpu, vram_mb);
+        let snap = self.hardware.latest_snapshot();
+        let commit = get_system_commit_info();
+
+        let (dyn_list, settings_count) = {
+            let tr = self.translator.lock().unwrap();
+            let s_ini = read_settings_ini(&self.larp_root);
+            let list = build_full_dyn_items(&self.larp_root, &cfg, &tr);
+            (list, s_ini.len())
+        };
+
+        let _ = settings_count;
+        let dyn_json: Vec<Value> = dyn_list
+            .into_iter()
+            .map(|d| {
+                json!({
+                    "sourceFile": d.source_file,
+                    "section": d.section,
+                    "key": d.key,
+                    "value": d.value,
+                    "allowed": d.allowed,
+                    "title": d.title,
+                    "desc": d.desc,
+                    "envHint": d.env_hint,
+                    "syncedWithOpt": d.synced_with_opt,
+                })
+            })
+            .collect();
+
+        let controls_payload = self.controls.lock().unwrap().load();
+        let rooms = self.sixm_bridge.list_rooms();
+        let client_cfg = self.sixm_mgr.read_client_settings();
+        let srv_cfg = self.sixm_mgr.load_server_config();
+        let (srv_running, srv_console) = {
+            let mut g = self.server_handle.lock().unwrap();
+            if let Some(h) = g.as_mut() {
+                (h.is_running(), h.recent_lines().join("\n"))
+            } else {
+                (false, String::new())
+            }
+        };
+        let saves = list_saves(&self.larp_root);
+        let rels = self.releases.lock().unwrap().clone();
+        let snaps = self.version_mgr.lock().unwrap().list_local_snapshots();
+        let chan_name = self.version_mgr.lock().unwrap().channel_name().to_string();
+        let sel_detail = self.selected_detail.lock().unwrap().clone();
+        let lu = self
+            .launcher_update
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| self_update::LauncherUpdateInfo {
+                current_version: self_update::LAUNCHER_VERSION.to_string(),
+                latest_version: self_update::LAUNCHER_VERSION.to_string(),
+                release_url: format!("https://github.com/{}/releases", self_update::LAUNCHER_REPO),
+                ..Default::default()
+            });
+
+        let ram_str = if snap.ram_total_gb > 0.0 {
+            format!(" · {:.0} GB", snap.ram_total_gb)
+        } else {
+            String::new()
+        };
+        let hw_sub = format!(
+            "统一引擎自动识别 · {} ({})",
+            tier_info.tier_label,
+            match chan_name.as_str() {
+                "NVIDIA" => "NVIDIA RTX DX12",
+                "INTEL_ARC" => "Intel Arc XeSS",
+                _ => "AMD RDNA / Vulkan",
+            }
+        );
+
+        let opt = config_to_opt_state(&cfg);
+        let upd_headline = if let Some(first) = rels.first() {
+            format!("最新可选：{}", first.tag)
+        } else {
+            format!("当前运行：{}", cur.version_tag)
+        };
+        let upd_subline = format!("当前通道：{} · 着色器缓存自动保护 · 逐行 SHA-256 校验", chan_name);
+
+        let sixm_status_meta = if self.sixm_mgr.is_client_installed() {
+            format!(
+                "客户端 {} · 私服 {}",
+                self.sixm_mgr.read_installed_client_tag(),
+                self.sixm_mgr.read_installed_server_tag()
+            )
+        } else {
+            "尚未安装 SixM 客户端（更新页点击同步即可一键安装）".to_string()
+        };
+
+        json!({
+            "versionLabel": version_label,
+            "currentVersion": cur.version_tag,
+            "launcherVersion": self_update::LAUNCHER_VERSION,
+            "launcherRepo": self_update::LAUNCHER_REPO,
+            "launcherUpdate": {
+                "currentVersion": lu.current_version,
+                "latestVersion": lu.latest_version,
+                "hasUpdate": lu.has_update,
+                "downloadUrl": lu.download_url,
+                "expectedSha256": lu.expected_sha256,
+                "releaseUrl": lu.release_url,
+                "notesSummary": lu.notes_summary,
+                "notesFull": lu.notes_full,
+                "error": lu.error,
+            },
+            "hasUpdate": self.has_remote_update.load(Ordering::Relaxed),
+            "hardwareProfile": cfg.hardware_profile,
+            "gpuVendor": tier_info.vendor,
+            "vramGb": if vram_mb > 0.0 { (vram_mb / 1024.0 * 10.0).round() / 10.0 } else { 0.0 },
+            "gpuTierLabel": tier_info.tier_label,
+            "hwSummary": format!("{gpu} · {cpu}{ram_str}"),
+            "hwSub": hw_sub,
+            "commitInfo": {
+                "ramTotalGb": (commit.ram_total_gb * 10.0).round() / 10.0,
+                "pageFileTotalGb": (commit.page_file_total_gb * 10.0).round() / 10.0,
+                "commitLimitGb": (commit.commit_limit_gb * 10.0).round() / 10.0,
+                "commitUsedGb": (commit.commit_used_gb * 10.0).round() / 10.0,
+                "isLowPageFile": commit.is_low_page_file,
+            },
+            "opt": opt,
+            "multiplayerEnabled": cfg.multiplayer_enabled,
+            "isGameRunning": is_larp_running(),
+            "dynItems": dyn_json,
+            "controls": controls_payload,
+            "rooms": rooms,
+            "playerName": client_cfg.player_name,
+            "sixmStatusMeta": sixm_status_meta,
+            "serverName": srv_cfg.list_name,
+            "serverRunning": srv_running,
+            "srvConsole": srv_console,
+            "saves": saves,
+            "releases": rels.iter().map(|r| json!({
+                "tag": r.tag,
+                "label": r.label,
+                "isPre": r.is_prerelease
+            })).collect::<Vec<_>>(),
+            "snapshots": snaps.iter().map(|s| json!({
+                "folder": s.folder,
+                "label": s.label
+            })).collect::<Vec<_>>(),
+            "updHeadline": upd_headline,
+            "updSubline": upd_subline,
+            "selectedDetail": sel_detail.map(|d| json!({
+                "tag": d.tag,
+                "preferredAsset": d.preferred_asset,
+                "cacheImpact": d.cache_impact,
+                "isCacheNone": d.is_cache_none,
+                "expectedSha": d.expected_sha,
+                "notesSummary": d.notes_summary,
+                "notesFull": d.notes_full
+            })),
+            "sixmClientVer": self.sixm_mgr.read_installed_client_tag(),
+        })
+    }
+
+    pub fn handle_rpc_json(self: &Arc<Self>, raw: &str) {
+        let Ok(root) = serde_json::from_str::<Value>(raw) else {
+            return;
+        };
+        let id = root.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let cmd = root.get("cmd").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let payload = root.get("payload").cloned().unwrap_or(Value::Null);
+
+        if cmd == "ui.ready" {
+            (self.host_sender)(HostAction::RevealWindow);
+            if !id.is_empty() {
+                self.send_rpc_ok(&id, json!({ "ok": true }));
+            }
+            return;
+        }
+        if cmd == "window.drag" {
+            (self.host_sender)(HostAction::DragWindow);
+            self.send_rpc_ok(&id, json!({ "ok": true }));
+            return;
+        }
+        if cmd == "window.resize" {
+            let dir = payload.get("dir").and_then(|v| v.as_str()).unwrap_or("");
+            let ht: u32 = match dir {
+                "w" => 10,   // HTLEFT
+                "e" => 11,   // HTRIGHT
+                "n" => 12,   // HTTOP
+                "nw" => 13,  // HTTOPLEFT
+                "ne" => 14,  // HTTOPRIGHT
+                "s" => 15,   // HTBOTTOM
+                "sw" => 16,  // HTBOTTOMLEFT
+                "se" => 17,  // HTBOTTOMRIGHT
+                _ => 0,
+            };
+            if ht != 0 {
+                (self.host_sender)(HostAction::ResizeWindow(ht));
+            }
+            self.send_rpc_ok(&id, json!({ "ok": ht != 0 }));
+            return;
+        }
+        if cmd == "window.min" {
+            (self.host_sender)(HostAction::MinimizeWindow);
+            self.send_rpc_ok(&id, json!({ "ok": true }));
+            return;
+        }
+        if cmd == "window.max" {
+            (self.host_sender)(HostAction::ToggleMaxWindow);
+            self.send_rpc_ok(&id, json!({ "ok": true }));
+            return;
+        }
+        if cmd == "window.close" {
+            (self.host_sender)(HostAction::CloseWindow);
+            self.send_rpc_ok(&id, json!({ "ok": true }));
+            return;
+        }
+
+        let app = Arc::clone(self);
+        thread::spawn(move || {
+            let res = app.execute_command(&cmd, &payload);
+            match res {
+                Ok(val) => app.send_rpc_ok(&id, val),
+                Err(err) => app.send_rpc_err(&id, &err),
+            }
+        });
+    }
+
+    fn send_rpc_ok(&self, id: &str, data: Value) {
+        let msg = json!({ "type": "res", "id": id, "ok": true, "data": data });
+        if let Ok(s) = serde_json::to_string(&msg) {
+            (self.host_sender)(HostAction::EmitWebJson(s));
+        }
+    }
+
+    fn send_rpc_err(&self, id: &str, err: &str) {
+        let msg = json!({ "type": "res", "id": id, "ok": false, "error": err });
+        if let Ok(s) = serde_json::to_string(&msg) {
+            (self.host_sender)(HostAction::EmitWebJson(s));
+        }
+    }
+
+    pub fn execute_command(&self, cmd: &str, p: &Value) -> Result<Value, String> {
+        let get_str = |k: &str, def: &str| -> String {
+            p.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or(def)
+                .to_string()
+        };
+        let get_bool = |k: &str, def: bool| -> bool {
+            p.get(k).and_then(|v| v.as_bool()).unwrap_or(def)
+        };
+
+        match cmd {
+            "app.getState" => Ok(self.build_web_app_state()),
+
+            "mp.toggle" => {
+                let en = get_bool("enabled", false);
+                let mut cfg = self.cfg.lock().unwrap();
+                cfg.multiplayer_enabled = en;
+                save_unified(&self.larp_root, &cfg)?;
+                Ok(json!({ "ok": true, "enabled": en }))
+            }
+
+            "launch.start" => {
+                let online = get_bool("online", true);
+                let cfg_snap = {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.multiplayer_enabled = online;
+                    save_unified(&self.larp_root, &cfg)?;
+                    cfg.clone()
+                };
+                let (_, gpu, _) = probe_static_hardware_info();
+                if detect_gpu_tier(&gpu, 0.0).vendor == "NVIDIA" || cfg_snap.hardware_profile == "nvidia_rtx4060" {
+                    let nv = check_nv_profile(&self.larp_root);
+                    if nv.has_nvidia_driver && !nv.ok {
+                        let _ = apply_nv_profile_1024(&self.larp_root);
+                    }
+                }
+                spawn_larp_process(&self.larp_root, &cfg_snap, false, false, Some(self.emit.clone()))?;
+                Ok(json!({
+                    "ok": true,
+                    "msg": if online { "正在以联机模式启动游戏..." } else { "正在以单人纯净模式启动..." }
+                }))
+            }
+
+            "launch.prewarm" => {
+                let cfg_snap = self.cfg.lock().unwrap().clone();
+                spawn_larp_process(&self.larp_root, &cfg_snap, false, true, Some(self.emit.clone()))?;
+                Ok(json!({ "ok": true, "msg": "已发起单人纯净管线预编译" }))
+            }
+
+            "launch.stop" => {
+                let _ = stop_larp_processes();
+                Ok(json!({ "ok": true, "msg": "已请求安全暂停游戏" }))
+            }
+
+            "launch.selectGameDir" => {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("选择 GTA 6 / LarpCity 游戏根目录")
+                    .set_directory(&self.larp_root)
+                    .pick_folder()
+                {
+                    write_game_dir(&self.larp_root, &dir)?;
+                    let gdir = dir.to_string_lossy().to_string();
+                    Ok(json!({ "ok": true, "msg": format!("已绑定游戏目录：{gdir}") }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "未更改游戏目录" }))
+                }
+            }
+
+            "osd.toggle" => {
+                let cur_on = self.cfg.lock().unwrap().osd_enabled;
+                let en = get_bool("enabled", !cur_on);
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.osd_enabled = en;
+                    let _ = save_unified(&self.larp_root, &cfg);
+                }
+                self.osd_manual_preview.store(en, Ordering::Relaxed);
+                let o = self.ensure_osd();
+                o.update_telemetry(&self.hardware.latest_snapshot());
+                o.set_visible(en);
+                Ok(json!({ "ok": true }))
+            }
+
+            "opt.apply" => {
+                let thermal = get_str("thermal", "smart");
+                let display = get_str("display", "fs1k");
+                let upscale = get_str("upscale", "fsr");
+                let vram = get_str("vram", "full");
+                let fg = get_bool("fg", true);
+                let weather = get_bool("weather", false);
+                let auto_osd = get_bool("autoOsd", true);
+
+                let (_, gpu, vram_mb) = probe_static_hardware_info();
+                let tier_info = detect_gpu_tier(&gpu, vram_mb);
+                let updated_cfg = {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    if !gpu.is_empty() {
+                        cfg.hardware_profile = tier_info.legacy_profile.to_string();
+                    }
+                    opt_state_to_config(&mut cfg, &thermal, &display, &upscale, &vram, fg, weather, auto_osd);
+                    save_unified(&self.larp_root, &cfg)?;
+                    cfg.clone()
+                };
+
+                let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
+                if settings_ini.exists() {
+                    let mut updates = BTreeMap::new();
+                    updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
+                    updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
+                    updates.insert("frame_generation".to_string(), updated_cfg.frame_generation.clone());
+                    updates.insert(
+                        "weather_fix".to_string(),
+                        if weather { "on".to_string() } else { "off".to_string() },
+                    );
+                    let _ = sync_concrete_keys_to_settings_ini(&settings_ini, &updates);
+                }
+                Ok(json!({ "ok": true, "state": self.build_web_app_state() }))
+            }
+
+            "opt.resetAuto" => {
+                let (_, gpu, vram_mb) = probe_static_hardware_info();
+                let info = detect_gpu_tier(&gpu, vram_mb);
+                {
+                    let mut vm = self.version_mgr.lock().unwrap();
+                    vm.set_channel(info.channel);
+                }
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    apply_universal_auto_preset(&mut cfg, &gpu, vram_mb, "cool_60");
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已按 {} 自动匹配最优配置", info.tier_label)
+                }))
+            }
+
+            "dyn.save" => {
+                let mut dyn_items: Vec<DynConfigItem> = Vec::new();
+                if let Some(arr) = p.get("items").and_then(|v| v.as_array()) {
+                    for it in arr {
+                        dyn_items.push(DynConfigItem {
+                            source_file: it.get("sourceFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            section: it.get("section").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            key: it.get("key").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            value: it.get("value").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            allowed: Vec::new(),
+                            title: String::new(),
+                            desc: String::new(),
+                            env_hint: String::new(),
+                            synced_with_opt: false,
+                        });
+                    }
+                    let mut cfg = self.cfg.lock().unwrap();
+                    save_dyn_items(&self.larp_root, &mut cfg, &dyn_items)?;
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                Ok(json!({ "ok": true, "msg": "INI 与环境变量已保存" }))
+            }
+
+            "dyn.addEnv" => {
+                let name = get_str("name", "").trim().to_uppercase();
+                let val = get_str("value", "").trim().to_string();
+                if !name.is_empty() {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.extra_env.insert(
+                        name,
+                        if val.is_empty() { "1".to_string() } else { val },
+                    );
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                Ok(json!({ "ok": true }))
+            }
+
+            "dyn.translateMissing" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let mut pairs = Vec::new();
+                for e in read_options_ini(&self.larp_root) {
+                    pairs.push((e.key.clone(), e.description.clone()));
+                }
+                for e in read_settings_ini(&self.larp_root) {
+                    pairs.push((e.key.clone(), e.description.clone()));
+                }
+                let done = {
+                    let mut tr = self.translator.lock().unwrap();
+                    tr.translate_missing_batch(&pairs, Some(&proxy))
+                };
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": if done == 0 { "全部条目已有中文解释".to_string() } else { format!("新增翻译 {done} 项") }
+                }))
+            }
+
+            "dyn.openIni" => {
+                let sp = self.larp_root.join("data").join("7952987A").join("settings.ini");
+                let target = if sp.exists() { sp } else { self.larp_root.join("options.ini") };
+                if target.exists() {
+                    let _ = Command::new("notepad.exe").arg(target).spawn();
+                }
+                Ok(json!({ "ok": true }))
+            }
+
+            "keys.save" => {
+                let mut payload = self.controls.lock().unwrap().load();
+                payload.profile = get_str("profile", "classic");
+                payload.sensitivity = get_str("sensitivity", "1.0");
+                payload.ads_sensitivity = get_str("adsSensitivity", "1.0");
+                payload.walk_scale = get_str("walkScale", "0.4");
+                payload.stick_drag_range = get_str("stickDragRange", "400");
+                payload.keyboard_driving = get_bool("keyboardDriving", true);
+                payload.vehicle_auto_center = get_bool("vehicleAutoCenter", true);
+                payload.invert_y = get_bool("invertY", false);
+                payload.wheel_invert = get_bool("wheelInvert", false);
+                payload.lmb_melee = get_bool("lmbMelee", false);
+                payload.flight_mouse = get_bool("flightMouse", false);
+                if let Some(obj) = p.get("bindings").and_then(|v| v.as_object()) {
+                    for (k, v) in obj {
+                        payload.bindings.insert(k.clone(), v.as_str().unwrap_or("none").to_string());
+                    }
+                }
+                if let Some(s_obj) = p.get("sixm").and_then(|v| v.as_object()) {
+                    payload.sixm = SixmHotkeys {
+                        menu_key: s_obj.get("menuKey").and_then(|v| v.as_str()).unwrap_or("INSERT").to_string(),
+                        console_key: s_obj.get("consoleKey").and_then(|v| v.as_str()).unwrap_or("HOME").to_string(),
+                        ride_key: s_obj.get("rideKey").and_then(|v| v.as_str()).unwrap_or("K").to_string(),
+                    };
+                }
+                self.controls.lock().unwrap().save(&payload)?;
+                ControlsIniManager::save_sixm_hotkeys(&payload.sixm)?;
+                Ok(json!({ "ok": true, "msg": "controls.ini 与 SixM 热键已写入" }))
+            }
+
+            "keys.applyPreset" => {
+                let preset = get_str("preset", "classic");
+                let applied = {
+                    let mgr = self.controls.lock().unwrap();
+                    let pl = mgr.apply_preset(&preset);
+                    mgr.save(&pl)?;
+                    pl
+                };
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已重置为 {} 预设", if applied.profile == "modern" { "现代 FPS" } else { "经典 PC" })
+                }))
+            }
+
+            "keys.openIni" => {
+                let mgr = self.controls.lock().unwrap();
+                if !mgr.exists_on_disk() {
+                    let pl = mgr.load();
+                    let _ = mgr.save(&pl);
+                }
+                let _ = Command::new("notepad.exe").arg(mgr.controls_ini_path()).spawn();
+                Ok(json!({ "ok": true }))
+            }
+
+            "mp.refreshRooms" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let cs = self.sixm_mgr.read_client_settings();
+                let _ = self.sixm_bridge.refresh_remote_cache(&cs.api_url, Some(&proxy));
+                let rooms = self.sixm_bridge.list_rooms();
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已刷新 {} 个房间", rooms.len())
+                }))
+            }
+
+            "mp.join" => {
+                let target = get_str("target", "");
+                let written = self.sixm_mgr.write_pending_join(&target)?;
+                let menu_key = self.sixm_mgr.read_client_settings().menu_key;
+                Ok(json!({
+                    "ok": true,
+                    "msg": format!("已写入直连目标：{written}（启动游戏后自动直连或按 {menu_key} 打开）")
+                }))
+            }
+
+            "mp.startHost" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                if !self.sixm_mgr.is_server_installed() {
+                    return Ok(json!({
+                        "ok": false,
+                        "msg": "尚未安装 SixM 私服程序，请先到更新页同步或下载私服包"
+                    }));
+                }
+                let name = get_str("name", "LarpCity SixM Private Server");
+                let is_pub = get_bool("isPublic", false);
+                let mut srv_cfg = self.sixm_mgr.load_server_config();
+                srv_cfg.list_name = name;
+                srv_cfg.public_listing = is_pub;
+                let pa = self.last_public_addr.lock().unwrap().clone();
+                if !pa.is_empty() {
+                    srv_cfg.public_addr = pa;
+                }
+                self.sixm_mgr.save_server_config(&srv_cfg)?;
+
+                {
+                    let mut g = self.server_handle.lock().unwrap();
+                    if let Some(old) = g.take() {
+                        let _ = old.stop();
+                    }
+                }
+                let handle = start_server_process(&self.larp_root, Some(&proxy), self.emit.clone())?;
+                let running = handle.is_running();
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let join_code = if srv_cfg.public_addr.trim().is_empty() {
+                    format!("{}:{port}", get_primary_lan_ipv4())
+                } else {
+                    srv_cfg.public_addr.clone()
+                };
+                self.sixm_bridge.update_local_server(running, &srv_cfg, &handle.fingerprint(), &get_primary_lan_ipv4());
+                *self.server_handle.lock().unwrap() = Some(handle);
+                Ok(json!({
+                    "ok": running,
+                    "running": running,
+                    "joinCode": join_code,
+                    "msg": "私服启动指令已下发"
+                }))
+            }
+
+            "mp.stopHost" => {
+                let mut g = self.server_handle.lock().unwrap();
+                if let Some(h) = g.take() {
+                    let _ = h.stop();
+                }
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                self.sixm_bridge.update_local_server(false, &srv_cfg, "", &get_primary_lan_ipv4());
+                Ok(json!({ "ok": true }))
+            }
+
+            "mp.copyJoinCode" => {
+                let code = get_str("code", "");
+                let txt = format!("connect {code}");
+                set_clipboard_text(&txt)?;
+                Ok(json!({ "ok": true, "msg": format!("已复制：{txt}") }))
+            }
+
+            "mp.diagnoseNet" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let mut srv_cfg = self.sixm_mgr.load_server_config();
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let mut detail = self.sixm_tunnel.diagnose_network_detail(port, &srv_cfg, Some(&proxy));
+                if detail.can_use_upnp_direct {
+                    if let Ok(um) = crate::tunnel::try_map_upnp_udp_port(
+                        &detail.upnp_control_url,
+                        &detail.upnp_service_type,
+                        &detail.lan_ipv4,
+                        port,
+                    ) {
+                        detail.upnp_mapped = true;
+                        detail.upnp_message = um;
+                        if !detail.real_public_ipv4.is_empty() {
+                            srv_cfg.public_addr = format!("{}:{port}", detail.real_public_ipv4);
+                            srv_cfg.public_listing = true;
+                            let _ = self.sixm_mgr.save_server_config(&srv_cfg);
+                        }
+                    }
+                }
+                let running = self
+                    .server_handle
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .map(|h| h.is_running())
+                    .unwrap_or(false);
+                let report = detail.build_chinese_report(port, &srv_cfg, running);
+                let summary = detail.summary();
+                Ok(json!({ "ok": true, "report": report, "summary": summary }))
+            }
+
+            "mp.startPlayit" => {
+                if self.sixm_tunnel.is_running() {
+                    self.sixm_tunnel.stop_playit();
+                    return Ok(json!({ "ok": true, "msg": "已停止 Playit 穿透隧道" }));
+                }
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let mut srv_cfg = self.sixm_mgr.load_server_config();
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let (claim, addr, status) = self.sixm_tunnel.start_playit(port, Some(&proxy))?;
+                if let Some(ref c) = claim {
+                    *self.last_claim_url.lock().unwrap() = c.clone();
+                    let _ = set_clipboard_text(c);
+                }
+                if let Some(ref a) = addr {
+                    *self.last_public_addr.lock().unwrap() = a.clone();
+                    srv_cfg.public_addr = a.clone();
+                    srv_cfg.public_listing = true;
+                    let _ = self.sixm_mgr.save_server_config(&srv_cfg);
+                }
+                Ok(json!({
+                    "ok": self.sixm_tunnel.is_running(),
+                    "publicAddr": addr.unwrap_or_default(),
+                    "claimUrl": claim.unwrap_or_default(),
+                    "msg": status
+                }))
+            }
+
+            "mp.openFirewall" => {
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let msg = SixMPublicTunnel::open_firewall_rules(port)?;
+                Ok(json!({ "ok": true, "msg": msg }))
+            }
+
+            "mp.savePlayerName" => {
+                let mut name = get_str("name", "Player").trim().to_string();
+                if name.is_empty() {
+                    name = "Player".to_string();
+                }
+                let mut cs = self.sixm_mgr.read_client_settings();
+                cs.player_name = name.clone();
+                let bridge_url = if cs.use_local_bridge {
+                    Some(self.sixm_bridge.base_url())
+                } else {
+                    None
+                };
+                self.sixm_mgr.save_client_settings(&cs, bridge_url.as_deref())?;
+                Ok(json!({ "ok": true, "playerName": name, "msg": format!("已保存联机昵称：{name}") }))
+            }
+
+            "mp.copyIpv6Join" => {
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let v6 = get_public_ipv6_address();
+                let endpoint = if let Some(ref addr) = v6 {
+                    format!("[{addr}]:{port}")
+                } else {
+                    format!("{}:{port}", get_primary_lan_ipv4())
+                };
+                let fp = self
+                    .server_handle
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|h| h.fingerprint())
+                    .unwrap_or_default();
+                let cmd_txt = if fp.is_empty() {
+                    format!("connect {endpoint}")
+                } else {
+                    format!("join {endpoint} {fp}")
+                };
+                set_clipboard_text(&cmd_txt)?;
+                let kind = if v6.is_some() {
+                    "公网 IPv6 免VPN直连指令"
+                } else {
+                    "局域网 IPv4 直连指令"
+                };
+                Ok(json!({ "ok": true, "cmd": cmd_txt, "msg": format!("已复制{kind}：{cmd_txt}") }))
+            }
+
+            "mp.sendCmd" => {
+                let cmd_txt = get_str("cmd", "").trim().to_string();
+                if cmd_txt.is_empty() {
+                    return Ok(json!({ "ok": false, "msg": "指令不能为空" }));
+                }
+                let mut g = self.server_handle.lock().unwrap();
+                let Some(h) = g.as_mut() else {
+                    return Ok(json!({ "ok": false, "msg": "请先启动私服再发送指令" }));
+                };
+                if !h.is_running() {
+                    return Ok(json!({ "ok": false, "msg": "私服未在运行" }));
+                }
+                h.send_cmd(&cmd_txt)?;
+                (self.emit)("serverConsole", json!(format!("> {cmd_txt}")));
+                Ok(json!({ "ok": true }))
+            }
+
+            "saves.backup" => {
+                let bk = backup_saves_snapshot(&self.larp_root, "manual")?;
+                Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": format!("已备份至 {bk}") }))
+            }
+
+            "saves.restore" => {
+                let name = get_str("name", "");
+                restore_save_snapshot(&self.larp_root, &name)?;
+                Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": format!("已安全回档至 {name}") }))
+            }
+
+            "saves.exportZip" => {
+                let default_name = format!("larp-saves-{}.zip", chrono::Local::now().format("%Y%m%d"));
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("导出 GTA 6 存档压缩包")
+                    .set_file_name(&default_name)
+                    .add_filter("ZIP 压缩包", &["zip"])
+                    .save_file()
+                {
+                    export_saves_zip(&self.larp_root, &path)?;
+                    Ok(json!({ "ok": true, "msg": format!("存档已导出到 {}", path.display()) }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "已取消导出" }))
+                }
+            }
+
+            "saves.importZip" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("选择要导入的存档 ZIP 压缩包")
+                    .add_filter("ZIP 压缩包", &["zip"])
+                    .pick_file()
+                {
+                    import_saves_zip(&self.larp_root, &path)?;
+                    Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": "存档已导入并安全生效" }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "已取消导入" }))
+                }
+            }
+
+            "saves.openDir" => {
+                let dir = self.larp_root.join("data").join("7952987A");
+                let target = if dir.exists() { dir } else { self.larp_root.clone() };
+                let _ = Command::new("explorer.exe").arg(target).spawn();
+                Ok(json!({ "ok": true }))
+            }
+
+            "updates.checkAll" => {
+                let (inc_pre, proxy, cur_tag) = {
+                    let cfg = self.cfg.lock().unwrap();
+                    let cur = read_current_build_info(&self.larp_root).version_tag;
+                    (cfg.include_prerelease, cfg.update_proxy.clone(), cur)
+                };
+                let rels = {
+                    let vm = self.version_mgr.lock().unwrap();
+                    vm.fetch_releases(inc_pre, &proxy)?
+                };
+                let rel_count = rels.len();
+                let mut detail_opt = None;
+                let mut has_new = false;
+                if let Some(first) = rels.first() {
+                    let first_tag = first.tag.clone();
+                    has_new = compare_version_tags(&first_tag, &cur_tag).is_gt();
+                    detail_opt = self.version_mgr.lock().unwrap().fetch_release_detail(&first_tag, &proxy).ok();
+                }
+                *self.releases.lock().unwrap() = rels;
+                *self.selected_detail.lock().unwrap() = detail_opt;
+                let lu = self_update::check_launcher_update(&proxy);
+                let launcher_new = lu.has_update;
+                *self.launcher_update.lock().unwrap() = Some(lu);
+                self.has_remote_update.store(has_new || launcher_new, Ordering::Relaxed);
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": if launcher_new {
+                        format!("检测到 {rel_count} 个可选版本，且发现新版启动器可用")
+                    } else if rel_count > 0 {
+                        format!("检测到 {rel_count} 个可选版本")
+                    } else {
+                        "未获取到远程列表".to_string()
+                    }
+                }))
+            }
+
+            "updates.getDetail" => {
+                let tag = get_str("tag", "");
+                if tag.trim().is_empty() {
+                    return Ok(json!({ "ok": false, "error": "缺少版本号" }));
+                }
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let d = self.version_mgr.lock().unwrap().fetch_release_detail(&tag, &proxy)?;
+                *self.selected_detail.lock().unwrap() = Some(d.clone());
+                Ok(json!({
+                    "ok": true,
+                    "detail": {
+                        "tag": d.tag,
+                        "preferredAsset": d.preferred_asset,
+                        "cacheImpact": d.cache_impact,
+                        "isCacheNone": d.is_cache_none,
+                        "expectedSha": d.expected_sha,
+                        "notesSummary": d.notes_summary,
+                        "notesFull": d.notes_full
+                    }
+                }))
+            }
+
+            "updates.installLarp" => {
+                if is_larp_running() {
+                    return Ok(json!({ "ok": false, "msg": "请先停止运行中的 larp.exe 再升级" }));
+                }
+                let mut tag = get_str("tag", "");
+                if tag.trim().is_empty() {
+                    if let Some(first) = self.releases.lock().unwrap().first() {
+                        tag = first.tag.clone();
+                    }
+                }
+                if tag.trim().is_empty() {
+                    return Ok(json!({ "ok": false, "msg": "请先检查更新获取可用版本" }));
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                {
+                    let mut g = self.update_cancel.lock().unwrap();
+                    g.store(true, Ordering::Relaxed);
+                    *g = cancel.clone();
+                }
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let res = self.version_mgr.lock().unwrap().install_release(
+                    &tag,
+                    &proxy,
+                    &cancel,
+                    Some(&self.emit),
+                );
+                match res {
+                    Ok(installed) => {
+                        self.has_remote_update.store(false, Ordering::Relaxed);
+                        Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": format!("成功升级到 {installed}！") }))
+                    }
+                    Err(e) => {
+                        (self.emit)("updateProgress", json!({ "percent": 0.0, "label": format!("更新失败：{e}") }));
+                        Ok(json!({ "ok": false, "msg": format!("更新失败：{e}") }))
+                    }
+                }
+            }
+
+            "updates.cancelUpdate" => {
+                self.update_cancel.lock().unwrap().store(true, Ordering::Relaxed);
+                Ok(json!({ "ok": true }))
+            }
+
+            "updates.installLauncher" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let force = get_bool("force", false);
+                let mut info_opt = self.launcher_update.lock().unwrap().clone();
+                if info_opt.as_ref().is_none_or(|i| i.download_url.is_empty()) {
+                    let fresh = self_update::check_launcher_update(&proxy);
+                    *self.launcher_update.lock().unwrap() = Some(fresh.clone());
+                    info_opt = Some(fresh);
+                }
+                let Some(info) = info_opt else {
+                    return Ok(json!({ "ok": false, "msg": "无法获取启动器更新信息" }));
+                };
+                if let Some(ref err) = info.error
+                    && info.download_url.is_empty()
+                {
+                    return Ok(json!({ "ok": false, "msg": format!("检查启动器版本失败：{err}") }));
+                }
+                if !info.has_update && !force {
+                    return Ok(json!({
+                        "ok": true,
+                        "upToDate": true,
+                        "msg": format!("当前启动器 {} 已是最新版本", info.current_version)
+                    }));
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                {
+                    let mut g = self.update_cancel.lock().unwrap();
+                    g.store(true, Ordering::Relaxed);
+                    *g = cancel.clone();
+                }
+                match self_update::download_and_apply_launcher_update(
+                    &info,
+                    &proxy,
+                    &cancel,
+                    Some(&self.emit),
+                ) {
+                    Ok(_) => {
+                        (self.emit)("toast", json!("启动器已升级，正在自动重启..."));
+                        let sender = self.host_sender.clone();
+                        thread::spawn(move || {
+                            thread::sleep(std::time::Duration::from_millis(450));
+                            sender(HostAction::CloseWindow);
+                        });
+                        Ok(json!({
+                            "ok": true,
+                            "restarting": true,
+                            "msg": "启动器升级完成，正在重启..."
+                        }))
+                    }
+                    Err(e) => {
+                        (self.emit)(
+                            "updateProgress",
+                            json!({ "percent": 0.0, "label": format!("启动器更新失败：{e}") }),
+                        );
+                        Ok(json!({ "ok": false, "msg": format!("启动器更新失败：{e}") }))
+                    }
+                }
+            }
+
+            "updates.installSixmClient" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let tag = self.sixm_mgr.install_or_update_client(Some(&proxy), &self.emit)?;
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("SixM 客户端已更新至 {tag}（原中文版已自动备份）")
+                }))
+            }
+
+            "updates.saveSnapshot" => {
+                let tag = read_current_build_info(&self.larp_root).version_tag;
+                let info = self.version_mgr.lock().unwrap().create_local_snapshot(&tag)?;
+                Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": format!("快照已保存：{}", info.folder) }))
+            }
+
+            "updates.rollbackSnapshot" => {
+                let folder = get_str("folder", "");
+                let info = self.version_mgr.lock().unwrap().rollback_snapshot(&folder)?;
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已无损回滚至 {}", info.version)
+                }))
+            }
+
+            "updates.importLocalZip" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("选择本地 LarpCity 官方 ZIP 更新包")
+                    .add_filter("ZIP 压缩包", &["zip"])
+                    .pick_file()
+                {
+                    let ver = self.version_mgr.lock().unwrap().import_local_zip(&path, None, Some(&self.emit))?;
+                    Ok(json!({
+                        "ok": true,
+                        "state": self.build_web_app_state(),
+                        "msg": format!("已从本地包更新至 {ver}")
+                    }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "已取消本地导入" }))
+                }
+            }
+
+            "logs.pack" => {
+                let out = pack_logs_zip(&self.larp_root)?;
+                Ok(json!({ "ok": true, "msg": format!("日志已打包至 {out}") }))
+            }
+
+            "sys.openVirtualMemory" => {
+                Command::new("SystemPropertiesPerformance.exe")
+                    .spawn()
+                    .map_err(|e| format!("无法打开系统性能设置: {e}"))?;
+                Ok(json!({ "ok": true, "msg": "已打开系统性能选项（高级 → 虚拟内存 → 更改）" }))
+            }
+
+            _ => Err(format!("Unknown command: {cmd}")),
+        }
+    }
+
+    pub fn run_self_test(&self) -> String {
+        let cfg = load_unified(&self.larp_root);
+        let version_label = read_larp_version_label(&self.larp_root);
+        let blobs = self.sync_blob_count.load(Ordering::Relaxed).max(self.blob_scan.disk_blob_count());
+        let known_total = cfg.last_known_total_pipelines.max(1000);
+        let pct = compute_prewarm_pct(blobs, known_total, self.prewarm_complete.load(Ordering::Relaxed));
+
+        let dyn_opt = read_options_ini(&self.larp_root);
+        let dyn_set = read_settings_ini(&self.larp_root);
+        let mut secs: Vec<String> = Vec::new();
+        for item in &dyn_set {
+            if !item.section.is_empty() && !secs.iter().any(|s| s.eq_ignore_ascii_case(&item.section)) {
+                secs.push(item.section.clone());
+            }
+        }
+        let discovered_envs = discover_env_vars(&self.larp_root, &cfg);
+        let tr = self.translator.lock().unwrap();
+        let full_dyn = build_full_dyn_items(&self.larp_root, &cfg, &tr);
+        let translated_settings_count = full_dyn
+            .iter()
+            .filter(|d| d.source_file == "settings.ini" && !d.title.trim().is_empty())
+            .count();
+        let overridden_settings_count = full_dyn
+            .iter()
+            .filter(|d| d.source_file == "settings.ini" && !d.env_hint.trim().is_empty())
+            .count();
+
+        let ctrl = self.controls.lock().unwrap();
+        let saves = list_saves(&self.larp_root);
+        let save_snaps = saves.iter().filter(|s| s.is_snapshot).count();
+        let snaps = self.version_mgr.lock().unwrap().list_local_snapshots();
+        let chan_name = self.version_mgr.lock().unwrap().channel_name().to_string();
+        let commit = get_system_commit_info();
+
+        let _ = (ControlsPayload::default(), ReleaseSummary::default());
+
+        let mut out = String::new();
+        out.push_str("UI_LOAD_OK\n");
+        out.push_str(&format!("LarpRoot={}\n", self.larp_root.display()));
+        out.push_str(&format!("HardwareProfile={}\n", cfg.hardware_profile));
+        out.push_str(&format!("LarpVersion={version_label}\n"));
+        out.push_str(&format!("ActivePreset={}\n", cfg.active_preset));
+        out.push_str(&format!("DisplayMode={}\n", cfg.display_mode));
+        out.push_str(&format!("Resolution={}\n", cfg.resolution));
+        out.push_str(&format!("Console={}\n", cfg.console));
+        out.push_str(&format!("FrameRate={}\n", cfg.frame_rate));
+        out.push_str(&format!("Upscaler={}\n", cfg.upscaler));
+        out.push_str(&format!("FrameGeneration={}\n", cfg.frame_generation));
+        out.push_str(&format!("StreamBudget={}\n", cfg.stream_budget));
+        out.push_str(&format!("KeptMipsMb={}\n", cfg.kept_mips_mb));
+        out.push_str(&format!("PreloadThreads={}\n", cfg.preload_threads));
+        out.push_str(&format!("AmdNoLiveQuads={}\n", cfg.amd_no_live_quads));
+        out.push_str(&format!("FsrVersion={}\n", cfg.fsr_version));
+        out.push_str(&format!("D3d12Dred={}\n", fmt_bool(cfg.d3d12_dred)));
+        out.push_str(&format!("EvenPacing={}\n", fmt_bool(cfg.even_pacing)));
+        out.push_str(&format!("NoTearing={}\n", fmt_bool(cfg.no_tearing)));
+        out.push_str(&format!("OptCopyBatch={}\n", fmt_bool(cfg.opt_copy_batch)));
+        out.push_str(&format!("PipelineBlobsMemoryMb={}\n", cfg.pipeline_blobs_memory_mb));
+        out.push_str(&format!("MultiplayerEnabled={}\n", fmt_bool(cfg.multiplayer_enabled)));
+        out.push_str("MultiplayerTabReady=True\n");
+        out.push_str(&format!("SixmClientStatus={}\n", self.sixm_mgr.read_installed_client_tag()));
+        out.push_str(&format!("SixmServerStatus={}\n", self.sixm_mgr.read_installed_server_tag()));
+        out.push_str(&format!("SixmCnDllReady={}\n", fmt_bool(self.sixm_mgr.is_cn_edition_installed())));
+        out.push_str(&format!("SixmBridgeSelfCheckOk={}\n", fmt_bool(run_bridge_self_check())));
+        out.push_str(&format!("SixmTunnelSelfCheckOk={}\n", fmt_bool(run_tunnel_self_check())));
+        out.push_str(&format!("SaveListCount={}\n", saves.len()));
+        out.push_str(&format!("SaveSnapshotCount={save_snaps}\n"));
+        out.push_str(&format!("DiskBlobCount={blobs}\n"));
+        out.push_str(&format!("KnownTotalPipelines={known_total}\n"));
+        out.push_str(&format!("PrewarmComplete={}\n", fmt_bool(self.prewarm_complete.load(Ordering::Relaxed))));
+        out.push_str(&format!("PrewarmPercent={pct:.1}%\n"));
+        out.push_str(&format!("UpdateChannel={chan_name}\n"));
+        out.push_str(&format!("AutoCheckUpdate={}\n", fmt_bool(cfg.auto_check_update)));
+        out.push_str(&format!("UpdateProxy={}\n", cfg.update_proxy));
+        out.push_str("UpdateTabReady=True\n");
+        out.push_str("DynamicTabReady=True\n");
+        out.push_str(&format!("DynamicOptionsIniCount={}\n", dyn_opt.len()));
+        out.push_str(&format!("DynamicSettingsIniCount={}\n", dyn_set.len()));
+        out.push_str(&format!("DynamicSections={}\n", secs.join(",")));
+        out.push_str(&format!("DiscoveredEnvCount={}\n", discovered_envs.len()));
+        out.push_str(&format!("ExtraEnvCount={}\n", cfg.extra_env.len()));
+        out.push_str(&format!("HeroSlidesCount={}\n", self.hero_slide_count));
+        out.push_str(&format!("TranslatedSettingsCount={translated_settings_count}\n"));
+        out.push_str(&format!("TranslatorCacheCount={}\n", tr.cached_count()));
+        out.push_str(&format!("ManagedOptimizeCount={}\n", full_dyn.iter().filter(|d| d.synced_with_opt).count()));
+        out.push_str(&format!("OverriddenSettingsCount={overridden_settings_count}\n"));
+        out.push_str(&format!("AdaptiveRoundtripOk={}\n", fmt_bool(run_adaptive_roundtrip_self_test())));
+        out.push_str(&format!("SyncSelfCheckOk={}\n", fmt_bool(run_sync_self_check())));
+        out.push_str(&format!("SixmSelfCheckOk={}\n", fmt_bool(run_sixm_self_check())));
+        out.push_str(&format!("VersionShaSelfCheckOk={}\n", fmt_bool(VersionManager::run_sha_self_check())));
+        out.push_str(&format!("LaunchMatrixOk={}\n", fmt_bool(run_launch_matrix_self_test(&self.larp_root))));
+        out.push_str(&format!("OsdEnabled={}\n", fmt_bool(cfg.osd_enabled)));
+        out.push_str(&format!("OsdStyle={}\n", cfg.osd_style));
+        out.push_str(&format!("OsdCorner={}\n", cfg.osd_corner));
+        out.push_str("KeymapTabReady=True\n");
+        out.push_str(&format!("ControlsIniExists={}\n", fmt_bool(ctrl.exists_on_disk())));
+        out.push_str(&format!("ControlsRoundtripOk={}\n", fmt_bool(run_controls_roundtrip_self_test())));
+        out.push_str(&format!("ControlsXboxKeyCount={}\n", KEY_DEFS.len()));
+        out.push_str(&format!("WebUiEmbeddedOk={}\n", fmt_bool(EMBEDDED_HTML.len() > 1000)));
+        out.push_str(&format!("WebUiEmbeddedBytes={}\n", EMBEDDED_HTML.len()));
+        out.push_str(&format!("CrashDiagSelfCheckOk={}\n", fmt_bool(run_crash_diag_self_check())));
+        out.push_str(&format!("CommitInfoOk={}\n", fmt_bool(commit.ram_total_gb > 0.0)));
+        out.push_str(&format!("LocalSnapshotCount={}\n", snaps.len()));
+        out.push_str(&format!("LauncherVersion={}\n", self_update::LAUNCHER_VERSION));
+        out.push_str(&format!("LauncherRepo={}\n", self_update::LAUNCHER_REPO));
+        out
+    }
+
+    pub fn run_update_check_self_test(&self) -> String {
+        let cfg = self.cfg.lock().unwrap().clone();
+        let cur = read_current_build_info(&self.larp_root);
+        let vm = self.version_mgr.lock().unwrap();
+        let proxy_desc = VersionManager::resolve_proxy_description(&cfg.update_proxy);
+        let rels = vm.fetch_releases(cfg.include_prerelease, &cfg.update_proxy);
+        let mut out = String::new();
+        match rels {
+            Ok(list) if !list.is_empty() => {
+                let first = &list[0];
+                let detail = vm.fetch_release_detail(&first.tag, &cfg.update_proxy);
+                out.push_str("UPDATE_CHECK_OK=True\n");
+                out.push_str(&format!("HardwareProfile={}\n", cfg.hardware_profile));
+                out.push_str(&format!("Channel={}\n", vm.channel_name()));
+                out.push_str(&format!("CurrentVersion={}\n", cur.version_tag));
+                out.push_str(&format!("ProxyResolved={proxy_desc}\n"));
+                out.push_str(&format!("ReleaseCount={}\n", list.len()));
+                out.push_str(&format!("LatestTag={}\n", first.tag));
+                if let Ok(d) = detail {
+                    out.push_str(&format!("PreferredAsset={}\n", d.preferred_asset));
+                    out.push_str(&format!("PreferredAssetUrl={}\n", d.preferred_url));
+                    out.push_str(&format!("CacheImpact={}\n", d.cache_impact));
+                    out.push_str(&format!("ExpectedSha256={}\n", d.expected_sha));
+                }
+            }
+            Ok(_) => {
+                out.push_str("UPDATE_CHECK_OK=False\nError=Empty release list\n");
+            }
+            Err(e) => {
+                out.push_str(&format!("UPDATE_CHECK_OK=False\nError={e}\n"));
+            }
+        }
+        if let Ok((sixm_tag, cli_url, srv_url)) = crate::sixm::check_remote_latest(Some(&cfg.update_proxy)) {
+            out.push_str(&format!("SixmClientInstalled={}\n", self.sixm_mgr.read_installed_client_tag()));
+            out.push_str(&format!("SixmServerInstalled={}\n", self.sixm_mgr.read_installed_server_tag()));
+            out.push_str(&format!("SixmLatestTag={sixm_tag}\n"));
+            out.push_str(&format!("SixmClientAsset={cli_url}\n"));
+            out.push_str(&format!("SixmServerAsset={srv_url}\n"));
+        }
+        let lu = self_update::check_launcher_update(&cfg.update_proxy);
+        out.push_str(&format!("LauncherCurrentVersion={}\n", lu.current_version));
+        out.push_str(&format!("LauncherLatestTag={}\n", lu.latest_version));
+        out.push_str(&format!("LauncherHasUpdate={}\n", fmt_bool(lu.has_update)));
+        out.push_str(&format!("LauncherExpectedSha256={}\n", lu.expected_sha256));
+        out.push_str(&format!("LauncherDownloadUrl={}\n", lu.download_url));
+        if let Some(err) = lu.error {
+            out.push_str(&format!("LauncherCheckError={err}\n"));
+        }
+        out
+    }
+
+    pub fn run_osd_self_test_report(&self) -> String {
+        let mut mon = HardwareMonitor::new();
+        let mut snap = mon.collect_once();
+        let lm = parse_play_log_metrics(&self.larp_root.join("logs").join("play.log"));
+        snap.fps = lm.fps;
+        snap.larp_vram_mb = lm.larp_vram_mb;
+        let osd = self.ensure_osd();
+        let ok = osd.run_osd_self_test(&snap);
+
+        let mut out = String::new();
+        out.push_str(&format!("OSD_MONITOR_OK={}\n", fmt_bool(ok)));
+        out.push_str(&format!("CpuName={}\n", snap.cpu_name));
+        out.push_str(&format!("GpuName={}\n", snap.gpu_name));
+        out.push_str(&format!("CpuUtilPct={:.0}\n", snap.cpu_util_pct));
+        out.push_str(&format!(
+            "CpuTempC={}\n",
+            snap.cpu_temp_c.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!("CpuTempSource={}\n", snap.cpu_temp_source));
+        out.push_str(&format!(
+            "CpuPowerW={}\n",
+            snap.cpu_power_w.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!(
+            "GpuUtilPct={}\n",
+            snap.gpu_util_pct.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!(
+            "GpuTempC={}\n",
+            snap.gpu_temp_c.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!(
+            "GpuHotspotC={}\n",
+            snap.gpu_hotspot_c.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!(
+            "GpuPowerW={}\n",
+            snap.gpu_power_w.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!("GpuSource={}\n", snap.gpu_source));
+        out.push_str(&format!(
+            "VramUsedMb={}\n",
+            snap.vram_used_mb.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!(
+            "VramTotalMb={}\n",
+            snap.vram_total_mb.map(|v| format!("{v:.0}")).unwrap_or_else(|| "NA".into())
+        ));
+        out.push_str(&format!("RamUsedGb={:.1}\n", snap.ram_used_gb));
+        out.push_str(&format!("RamTotalGb={:.1}\n", snap.ram_total_gb));
+        out.push_str(&format!("RamUtilPct={:.0}\n", snap.ram_util_pct));
+        out
+    }
+
+    pub fn run_translate_self_test_report(&self) -> String {
+        let mut tr = self.translator.lock().unwrap();
+        let cfg = self.cfg.lock().unwrap();
+        let entries = read_settings_ini(&self.larp_root);
+        let pairs: Vec<(String, String)> = entries
+            .iter()
+            .take(5)
+            .map(|e| (e.key.clone(), e.description.clone()))
+            .collect();
+        let n = tr.translate_missing_batch(&pairs, Some(&cfg.update_proxy));
+        format!(
+            "TRANSLATE_OK=True\nChecked={}\nTranslated={n}\nCacheCount={}\n",
+            entries.len(),
+            tr.cached_count()
+        )
+    }
+}
+
+pub fn handle_custom_protocol_request(larp_root: &Path, uri_str: &str) -> (u16, &'static str, &'static str, Vec<u8>) {
+    let path_part = uri_str
+        .split_once("://")
+        .map(|(_, rest)| rest.split_once('/').map(|(_, p)| p).unwrap_or(""))
+        .unwrap_or("");
+    let clean_rel = path_part.split('?').next().unwrap_or("").trim_start_matches('/');
+    if clean_rel.is_empty() || clean_rel.eq_ignore_ascii_case("app.html") {
+        return (200, "text/html; charset=utf-8", "no-store", EMBEDDED_HTML.to_vec());
+    }
+
+    let decoded = percent_decode_str(clean_rel).decode_utf8_lossy().replace('/', "\\");
+    if let (Ok(root_canon), Ok(cand_canon)) = (
+        fs::canonicalize(larp_root),
+        fs::canonicalize(larp_root.join(&decoded)),
+    ) {
+        if cand_canon.starts_with(&root_canon) && cand_canon.is_file() {
+            if let Ok(bytes) = fs::read(&cand_canon) {
+                let mime = match cand_canon.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+                    "png" => "image/png",
+                    "jpg" | "jpeg" => "image/jpeg",
+                    "webp" => "image/webp",
+                    "svg" => "image/svg+xml",
+                    "css" => "text/css; charset=utf-8",
+                    "js" => "application/javascript; charset=utf-8",
+                    _ => "application/octet-stream",
+                };
+                return (200, mime, "max-age=3600", bytes);
+            }
+        }
+    }
+    (404, "text/plain; charset=utf-8", "no-store", b"Not Found".to_vec())
+}
+
+fn count_hero_slides(larp_root: &Path) -> usize {
+    let dir = larp_root.join("assets").join("slides");
+    if let Ok(entries) = fs::read_dir(dir) {
+        let c = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                matches!(
+                    e.path().extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+                    Some("png" | "jpg" | "jpeg" | "webp")
+                )
+            })
+            .count();
+        if c > 0 {
+            return c;
+        }
+    }
+    4
+}
+
+fn fmt_bool(b: bool) -> &'static str {
+    if b { "True" } else { "False" }
+}
+
+pub fn set_clipboard_text(text: &str) -> Result<(), String> {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let byte_len = wide.len() * 2;
+    unsafe {
+        if OpenClipboard(Some(HWND::default())).is_err() {
+            return Err("无法打开系统剪贴板".into());
+        }
+        let _ = EmptyClipboard();
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len).map_err(|e| format!("GlobalAlloc failed: {e}"))?;
+        let ptr = GlobalLock(hmem) as *mut u16;
+        if ptr.is_null() {
+            let _ = CloseClipboard();
+            return Err("GlobalLock failed".into());
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+        let _ = GlobalUnlock(hmem);
+        const CF_UNICODETEXT: u32 = 13;
+        if SetClipboardData(CF_UNICODETEXT, Some(windows::Win32::Foundation::HANDLE(hmem.0))).is_err() {
+            let _ = CloseClipboard();
+            let _ = GlobalFree(Some(HGLOBAL(hmem.0)));
+            return Err("SetClipboardData failed".into());
+        }
+        let _ = CloseClipboard();
+    }
+    Ok(())
+}
