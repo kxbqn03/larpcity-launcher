@@ -27,19 +27,19 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::WindowExtWindows;
-use tao::window::WindowBuilder;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use tao::window::{ResizeDirection, WindowBuilder};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
     DWMWCP_ROUND,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, UnregisterHotKey, MOD_ALT, VK_F12,
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, VK_F12, VK_LBUTTON,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GetCursorPos, GetWindowRect, SendMessageW, SetWindowLongPtrW,
-    GWLP_WNDPROC, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, WM_HOTKEY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WNDPROC,
+    CallWindowProcW, DefWindowProcW, GetWindowRect, IsZoomed, SetWindowLongPtrW, GWLP_WNDPROC,
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    WM_HOTKEY, WM_NCHITTEST, WNDPROC,
 };
 use wry::{http::Response, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
 
@@ -80,7 +80,7 @@ unsafe extern "system" fn launcher_wnd_proc(
         return LRESULT(0);
     }
 
-    if msg == WM_NCHITTEST {
+    if msg == WM_NCHITTEST && !unsafe { IsZoomed(hwnd).as_bool() } {
         let mut rect = RECT::default();
         if unsafe { GetWindowRect(hwnd, &mut rect).is_ok() } {
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
@@ -143,12 +143,22 @@ fn write_report_file(out_path: Option<&str>, text: &str) {
     }
 }
 
-fn cursor_lparam() -> LPARAM {
-    let mut pt = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut pt) };
-    let x = (pt.x as i16) as u16 as isize;
-    let y = (pt.y as i16) as u16 as isize;
-    LPARAM((y << 16) | (x & 0xFFFF))
+fn is_left_mouse_down() -> bool {
+    unsafe { (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0 }
+}
+
+fn hit_test_to_resize_dir(hit_test: u32) -> Option<ResizeDirection> {
+    match hit_test {
+        10 => Some(ResizeDirection::West),
+        11 => Some(ResizeDirection::East),
+        12 => Some(ResizeDirection::North),
+        13 => Some(ResizeDirection::NorthWest),
+        14 => Some(ResizeDirection::NorthEast),
+        15 => Some(ResizeDirection::South),
+        16 => Some(ResizeDirection::SouthWest),
+        17 => Some(ResizeDirection::SouthEast),
+        _ => None,
+    }
 }
 
 fn main() {
@@ -293,8 +303,12 @@ fn main() {
     let shutdown_and_exit = move |win: &tao::window::Window, core_ref: &Arc<rpc::AppCore>| -> ! {
         win.set_visible(false);
         unsafe { let _ = UnregisterHotKey(Some(hwnd), HOTKEY_OSD_TOGGLE); }
+        thread::spawn(|| {
+            thread::sleep(Duration::from_millis(1500));
+            std::process::exit(0);
+        });
         core_ref.sixm_tunnel.stop_playit();
-        if let Ok(mut srv) = core_ref.server_handle.lock() {
+        if let Ok(mut srv) = core_ref.server_handle.try_lock() {
             if let Some(h) = srv.take() {
                 let _ = h.stop();
             }
@@ -319,15 +333,15 @@ fn main() {
                     }
                 }
                 HostAction::DragWindow => {
-                    unsafe {
-                        let _ = ReleaseCapture();
-                        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(cursor_lparam()));
+                    if is_left_mouse_down() {
+                        let _ = window.drag_window();
                     }
                 }
                 HostAction::ResizeWindow(hit_test) => {
-                    unsafe {
-                        let _ = ReleaseCapture();
-                        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(hit_test as usize)), Some(cursor_lparam()));
+                    if is_left_mouse_down() {
+                        if let Some(dir) = hit_test_to_resize_dir(hit_test) {
+                            let _ = window.drag_resize_window(dir);
+                        }
                     }
                 }
                 HostAction::MinimizeWindow => {
@@ -349,4 +363,29 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hit_test_to_resize_dir;
+    use tao::window::ResizeDirection;
+
+    #[test]
+    fn resize_hit_test_maps_all_eight_directions() {
+        assert_eq!(hit_test_to_resize_dir(10), Some(ResizeDirection::West));
+        assert_eq!(hit_test_to_resize_dir(11), Some(ResizeDirection::East));
+        assert_eq!(hit_test_to_resize_dir(12), Some(ResizeDirection::North));
+        assert_eq!(hit_test_to_resize_dir(13), Some(ResizeDirection::NorthWest));
+        assert_eq!(hit_test_to_resize_dir(14), Some(ResizeDirection::NorthEast));
+        assert_eq!(hit_test_to_resize_dir(15), Some(ResizeDirection::South));
+        assert_eq!(hit_test_to_resize_dir(16), Some(ResizeDirection::SouthWest));
+        assert_eq!(hit_test_to_resize_dir(17), Some(ResizeDirection::SouthEast));
+    }
+
+    #[test]
+    fn resize_hit_test_rejects_invalid_values() {
+        assert_eq!(hit_test_to_resize_dir(0), None);
+        assert_eq!(hit_test_to_resize_dir(9), None);
+        assert_eq!(hit_test_to_resize_dir(18), None);
+    }
 }

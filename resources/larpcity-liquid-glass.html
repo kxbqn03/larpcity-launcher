@@ -1963,31 +1963,36 @@
 
   // Desktop Frameless Window Dragging (edges, topbar, card headers & blank wallpaper) & Controls
   if (isDesktop) {
-    const interactiveSel = "button, a, input, select, textarea, label, [role='button'], .nav-capsule, .top-actions, .sub-seg, .pill-filter, .quiet-btn, .cta-pearl, .win-resize, .srv-console, pre, code";
+    const interactiveSel = "button, a, input, select, textarea, label, [role='button'], .nav-capsule, .top-actions, .win-controls, .win-btn, .icon-pill, .mode-capsule, .sub-seg, .opt-seg, .pill-filter, .quiet-btn, .cta-pearl, .circle-action, .win-resize, .srv-console, .apple-switch, .info-dot, .slide-dots, pre, code";
+    const nonBlankDragSel = `${interactiveSel}, .lg-card, .hero-cta-row, .home-hero, .telemetry-pill, .home-right, .drawer, .drawer-backdrop, .glass-sheet, .sheet-backdrop, .osd-pill`;
+    let pendingDrag = null;
     document.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || recordingKeyId) return;
-      const t = e.target;
-      if (!t || t.closest(".win-resize")) return;
-      if (t.closest(".topbar")) {
-        if (t.closest(interactiveSel)) return;
-        e.preventDefault();
-        hostCall("window.drag");
-        return;
+      const el = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (!el || el.closest(".win-resize")) return;
+      const inTopbarOrHead = (el.closest(".topbar") || el.closest(".card-head")) && !el.closest(interactiveSel);
+      const inBlankWallpaper = !el.closest(nonBlankDragSel);
+      if (inTopbarOrHead || inBlankWallpaper) {
+        pendingDrag = { x: e.screenX, y: e.screenY };
       }
-      if (t.closest(".card-head")) {
-        if (t.closest(interactiveSel)) return;
-        e.preventDefault();
-        hostCall("window.drag");
-        return;
-      }
-      if (t.closest(`${interactiveSel}, .lg-card, .hero-actions, .slide-dots, .telemetry-dock, .drawer, .sheet, .osd-preview`)) return;
-      e.preventDefault();
-      hostCall("window.drag");
     });
+    document.addEventListener("mousemove", (e) => {
+      if (!pendingDrag) return;
+      if ((e.buttons & 1) === 0) {
+        pendingDrag = null;
+        return;
+      }
+      if (Math.hypot(e.screenX - pendingDrag.x, e.screenY - pendingDrag.y) >= 5) {
+        pendingDrag = null;
+        hostCall("window.drag");
+      }
+    });
+    document.addEventListener("mouseup", () => { pendingDrag = null; });
+    window.addEventListener("blur", () => { pendingDrag = null; });
     document.addEventListener("dblclick", (e) => {
-      const t = e.target;
-      if (!t || t.closest(".win-resize") || t.closest(interactiveSel)) return;
-      if (t.closest(".topbar") || e.clientY <= 36) {
+      const el = e.target instanceof Element ? e.target : e.target?.parentElement;
+      if (!el || el.closest(".win-resize") || el.closest(interactiveSel)) return;
+      if (el.closest(".topbar") || e.clientY <= 36) {
         hostCall("window.max");
       }
     });
@@ -3210,7 +3215,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.3";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.4";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;
