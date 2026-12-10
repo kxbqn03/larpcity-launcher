@@ -1063,6 +1063,19 @@ impl Drop for SixmServerHandle {
     }
 }
 
+/// Terminates any orphaned `sixm-server.exe` processes so UDP 30120 is cleanly released.
+pub fn kill_orphan_sixm_servers() {
+    let out = Command::new("taskkill.exe")
+        .args(["/F", "/IM", "sixm-server.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    if let Ok(o) = out
+        && o.status.success()
+    {
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
 /// Spawn `sixm-server.exe` with proxy env injection and stdout/stderr capture.
 pub fn start_server_process(
     larp_root: &Path,

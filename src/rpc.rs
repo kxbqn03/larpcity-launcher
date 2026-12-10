@@ -649,10 +649,12 @@ impl AppCore {
         };
 
         if running_now && restart_if_running && changed {
-            let old = self.server_handle.lock().unwrap().take();
+            let old = { self.server_handle.lock().unwrap().take() };
             if let Some(h) = old {
                 let _ = h.stop();
             }
+            crate::sixm::kill_orphan_sixm_servers();
+            std::thread::sleep(std::time::Duration::from_millis(150));
             let proxy = self.cfg.lock().unwrap().update_proxy.clone();
             let handle = start_server_process(&self.larp_root, Some(&proxy), self.emit.clone())?;
             let fp = handle.fingerprint();
@@ -1026,14 +1028,25 @@ impl AppCore {
                 }
                 self.sixm_mgr.save_server_config(&srv_cfg)?;
 
-                {
-                    let mut g = self.server_handle.lock().unwrap();
-                    if let Some(old) = g.take() {
-                        let _ = old.stop();
-                    }
+                let old = { self.server_handle.lock().unwrap().take() };
+                let was_running = old.is_some();
+                if let Some(old_handle) = old {
+                    let _ = old_handle.stop();
                 }
+                crate::sixm::kill_orphan_sixm_servers();
+                std::thread::sleep(std::time::Duration::from_millis(150));
+
                 let handle = start_server_process(&self.larp_root, Some(&proxy), self.emit.clone())?;
+                std::thread::sleep(std::time::Duration::from_millis(150));
                 let running = handle.is_running();
+                if !running {
+                    let last_line = handle.recent_lines().last().cloned().unwrap_or_default();
+                    return Err(if last_line.is_empty() {
+                        "sixm-server.exe 启动后提前退出，请检查控制台日志或端口占用".to_string()
+                    } else {
+                        format!("sixm-server.exe 启动后提前退出：{last_line}")
+                    });
+                }
                 let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
                 let join_code = if srv_cfg.public_addr.trim().is_empty() {
                     format!("{}:{port}", get_primary_lan_ipv4())
@@ -1043,23 +1056,30 @@ impl AppCore {
                 self.sixm_bridge.update_local_server(running, &srv_cfg, &handle.fingerprint(), &get_primary_lan_ipv4());
                 *self.server_handle.lock().unwrap() = Some(handle);
                 let pwd_tag = if pwd_active { "（已开启密码保护）" } else { "" };
+                let restart_word = if was_running { "重新" } else { "" };
                 Ok(json!({
                     "ok": running,
                     "running": running,
                     "joinCode": join_code,
                     "state": self.build_web_app_state(),
-                    "msg": format!("私服已启动{pwd_tag}{playit_note}")
+                    "msg": format!("私服已{restart_word}启动{pwd_tag}{playit_note}")
                 }))
             }
 
             "mp.stopHost" => {
-                let mut g = self.server_handle.lock().unwrap();
-                if let Some(h) = g.take() {
+                let old = { self.server_handle.lock().unwrap().take() };
+                if let Some(h) = old {
                     let _ = h.stop();
                 }
+                crate::sixm::kill_orphan_sixm_servers();
                 let srv_cfg = self.sixm_mgr.load_server_config();
                 self.sixm_bridge.update_local_server(false, &srv_cfg, "", &get_primary_lan_ipv4());
-                Ok(json!({ "ok": true, "state": self.build_web_app_state() }))
+                Ok(json!({
+                    "ok": true,
+                    "running": false,
+                    "state": self.build_web_app_state(),
+                    "msg": "房间已关闭"
+                }))
             }
 
             "mp.copyJoinCode" => {
@@ -1928,4 +1948,40 @@ pub fn set_clipboard_text(text: &str) -> Result<(), String> {
         let _ = CloseClipboard();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn mp_stop_host_does_not_deadlock() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_root = std::env::temp_dir().join(format!("larp_rpc_stop_test_{nonce}"));
+        fs::create_dir_all(&tmp_root).unwrap();
+
+        let noop: HostActionSender = Arc::new(|_| {});
+        let core = AppCore::new(tmp_root.clone(), true, noop);
+
+        let (tx, rx) = mpsc::channel();
+        let core_worker = Arc::clone(&core);
+        thread::spawn(move || {
+            let res = core_worker.execute_command("mp.stopHost", &json!({}));
+            let _ = tx.send(res);
+        });
+
+        let res = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("mp.stopHost deadlocked or timed out");
+        let val = res.expect("mp.stopHost returned Err");
+        assert_eq!(val.get("ok").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(val.get("running").and_then(|v| v.as_bool()), Some(false));
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
 }
