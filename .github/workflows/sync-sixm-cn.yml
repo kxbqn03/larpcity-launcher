@@ -55,15 +55,20 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($tag)) { throw "Failed to resolve upstream SixM tag" }
           $cnTag = "sixm-cn-$tag"
           $exists = $false
-          gh release view $cnTag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) { $exists = $true }
-          $shouldBuild = ($env:FORCE_REBUILD -eq 'true') -or (-not $exists)
+          try {
+            Invoke-RestMethod -Uri "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$cnTag" -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; "User-Agent" = "larpcity-launcher-ci" } | Out-Null
+            $exists = $true
+          } catch {
+            $exists = $false
+          }
+          $shouldBuildStr = if (($env:FORCE_REBUILD -eq 'true') -or (-not $exists)) { 'true' } else { 'false' }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "cn_tag=$cnTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "mod_url=$modUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "mod_name=$modName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "should_build=$shouldBuild" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          Write-Output "Upstream=$tag CN_Tag=$cnTag ShouldBuild=$shouldBuild ModAsset=$modName"
+          "should_build=$shouldBuildStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "Upstream=$tag CN_Tag=$cnTag ShouldBuild=$shouldBuildStr ModAsset=$modName"
+          $global:LASTEXITCODE = 0
 
       - name: Setup Rust stable toolchain
         if: steps.upstream.outputs.should_build == 'true'
@@ -128,10 +133,15 @@ jobs:
           $tag = "${{ steps.upstream.outputs.tag }}"
           $zipPath = "dist_cn/sixm-mod-cn-$tag.zip"
           $exists = $false
-          gh release view $cnTag --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          try {
+            Invoke-RestMethod -Uri "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$cnTag" -Headers @{ Authorization = "Bearer $($env:GH_TOKEN)"; "User-Agent" = "larpcity-launcher-ci" } | Out-Null
+            $exists = $true
+          } catch {
+            $exists = $false
+          }
           if ($exists) {
             gh release upload $cnTag $zipPath dist_cn/SHA256SUMS.txt --clobber
           } else {
             gh release create $cnTag $zipPath dist_cn/SHA256SUMS.txt --prerelease --title "SixM $tag 自动汉化客户端" --notes "基于上游 traidy2222/sixm ($tag) 自动编译并应用中文界面汉化；配合启动器服务端资源自动汉化使用。"
           }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish prerelease $cnTag" }
