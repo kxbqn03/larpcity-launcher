@@ -1,5 +1,6 @@
 use crate::types::{EventCallback, SixmClientSettings, SixmServerConfig};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -22,19 +23,44 @@ use windows::core::PCWSTR;
 use zip::ZipArchive;
 
 pub const SIXM_RELEASES_URL: &str = "https://github.com/traidy2222/sixm/releases";
+pub const LAUNCHER_SIXM_CN_REPO: &str = "kxbqn03/larpcity-launcher";
 pub const DEFAULT_LIST_SITE: &str = "https://sixm-servers.vercel.app";
 const GITHUB_MIRRORS: &[&str] = &["https://ghfast.top/", "https://gh-proxy.com/"];
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CONSOLE_RING_CAPACITY: usize = 250;
+
+const CN_CHAT_RESOURCE_TOML: &str = include_str!("../resources/sixm-cn/chat/resource.toml");
+const CN_CHAT_SERVER_LUAU: &str = include_str!("../resources/sixm-cn/chat/server.luau");
+const CN_CHAT_CLIENT_LUAU: &str = include_str!("../resources/sixm-cn/chat/client.luau");
+
+const PLAYERLIST_RESOURCE_TOML: &str =
+    include_str!("../resources/sixm-cn/playerlist/resource.toml");
+const PLAYERLIST_SERVER_LUAU: &str = include_str!("../resources/sixm-cn/playerlist/server.luau");
+const PLAYERLIST_CLIENT_LUAU: &str = include_str!("../resources/sixm-cn/playerlist/client.luau");
 
 #[derive(Debug, Clone, Default)]
 pub struct SixmReleaseInfo {
     pub tag: String,
     pub client_asset_name: String,
     pub client_asset_url: String,
+    pub client_is_cn_build: bool,
     pub server_asset_name: String,
     pub server_asset_url: String,
     pub notes_summary: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct OnlinePlayerInfo {
+    pub id: u32,
+    pub name: String,
+    #[serde(default)]
+    pub zone: u32,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub z: Option<f64>,
 }
 
 fn tag_regex() -> &'static Regex {
@@ -601,6 +627,77 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
         Ok(true)
     }
 
+    /// Create or update the managed `resources/playerlist` Luau resource (`END` key radar & teleport).
+    pub fn sync_playerlist_resource(&self) -> Result<(), String> {
+        let res_dir = self.server_dir.join("resources").join("playerlist");
+        fs::create_dir_all(&res_dir)
+            .map_err(|e| format!("创建 playerlist 资源目录失败: {e}"))?;
+        fs::write(res_dir.join("resource.toml"), PLAYERLIST_RESOURCE_TOML.as_bytes())
+            .map_err(|e| format!("写入 playerlist resource.toml 失败: {e}"))?;
+        fs::write(res_dir.join("server.luau"), PLAYERLIST_SERVER_LUAU.as_bytes())
+            .map_err(|e| format!("写入 playerlist server.luau 失败: {e}"))?;
+        fs::write(res_dir.join("client.luau"), PLAYERLIST_CLIENT_LUAU.as_bytes())
+            .map_err(|e| format!("写入 playerlist client.luau 失败: {e}"))?;
+        Ok(())
+    }
+
+    /// Ensure server-side Luau resources (`chat`, `playerlist`, and optional `peds`) are localized in Chinese.
+    /// Called automatically after server updates, client updates (when server exists), and before hosting.
+    pub fn sync_cn_server_resources(&self) -> Result<(), String> {
+        self.sync_playerlist_resource()?;
+
+        let chat_dir = self.server_dir.join("resources").join("chat");
+        fs::create_dir_all(&chat_dir)
+            .map_err(|e| format!("创建 chat 资源目录失败: {e}"))?;
+        fs::write(chat_dir.join("resource.toml"), CN_CHAT_RESOURCE_TOML.as_bytes())
+            .map_err(|e| format!("写入汉化 chat resource.toml 失败: {e}"))?;
+        fs::write(chat_dir.join("server.luau"), CN_CHAT_SERVER_LUAU.as_bytes())
+            .map_err(|e| format!("写入汉化 chat server.luau 失败: {e}"))?;
+        fs::write(chat_dir.join("client.luau"), CN_CHAT_CLIENT_LUAU.as_bytes())
+            .map_err(|e| format!("写入汉化 chat client.luau 失败: {e}"))?;
+
+        let peds_client = self
+            .server_dir
+            .join("resources")
+            .join("peds")
+            .join("client.luau");
+        if peds_client.is_file()
+            && let Ok(src) = fs::read_to_string(&peds_client)
+        {
+            let localized = localize_peds_client_luau(&src);
+            if localized != src {
+                let _ = fs::write(&peds_client, localized.as_bytes());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the live online player roster saved by `resources/playerlist/server.luau`.
+    pub fn read_online_players_snapshot(&self) -> Vec<OnlinePlayerInfo> {
+        let store_path = self
+            .server_dir
+            .join("resources")
+            .join("playerlist")
+            .join("store.json");
+        let Ok(raw) = fs::read_to_string(&store_path) else {
+            return Vec::new();
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            return Vec::new();
+        };
+        let Some(arr) = val.get("online").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for item in arr {
+            if let Ok(p) = serde_json::from_value::<OnlinePlayerInfo>(item.clone()) {
+                out.push(p);
+            }
+        }
+        out.sort_by_key(|p| p.id);
+        out
+    }
+
     pub fn save_server_config(&self, cfg: &SixmServerConfig) -> Result<(), String> {
         fs::create_dir_all(&self.server_dir)
             .map_err(|e| format!("创建 sixm-server 目录失败: {e}"))?;
@@ -896,13 +993,25 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
             ));
 
             let cn_marker = Self::sixm_data_dir().join("cn-edition.txt");
-            if cn_marker.exists() {
+            if release.client_is_cn_build {
+                let _ = fs::create_dir_all(Self::sixm_data_dir());
+                let _ = fs::write(&cn_marker, format!("{}-cn\n", release.tag).as_bytes());
+            } else if cn_marker.exists() {
                 let _ = fs::remove_file(&cn_marker);
             }
 
+            if self.server_dir.exists() {
+                let _ = self.sync_cn_server_resources();
+            }
+
+            let cn_hint = if release.client_is_cn_build {
+                "已更新至自动汉化版"
+            } else {
+                "已更新官方版并自动汉化联机插件"
+            };
             on_progress(
                 "updateProgress",
-                json!({ "percent": 100.0, "label": format!("SixM 客户端已更新至 {}", release.tag) }),
+                json!({ "percent": 100.0, "label": format!("SixM 客户端 {}（{cn_hint}）", release.tag) }),
             );
             Ok(release.tag)
         })();
@@ -959,6 +1068,7 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
             fs::create_dir_all(&self.server_dir)
                 .map_err(|e| format!("创建 sixm-server 目录失败: {e}"))?;
             copy_server_preserving_user_data(src_root, &self.server_dir)?;
+            self.sync_cn_server_resources()?;
             fs::write(
                 self.server_version_file(),
                 format!("{}\n", release.tag).as_bytes(),
@@ -1328,6 +1438,11 @@ pub fn fetch_latest_release(proxy: Option<&str>) -> Result<SixmReleaseInfo, Stri
         }
         let body = root.get("body").and_then(|v| v.as_str()).unwrap_or("");
         info.notes_summary = summarize_lines(body);
+        if let Some((cn_name, cn_url)) = try_fetch_cn_client_asset(&info.tag, proxy) {
+            info.client_asset_name = cn_name;
+            info.client_asset_url = cn_url;
+            info.client_is_cn_build = true;
+        }
         return Ok(info);
     }
 
@@ -1375,7 +1490,55 @@ pub fn fetch_latest_release(proxy: Option<&str>) -> Result<SixmReleaseInfo, Stri
         }
     }
     fb_info.notes_summary = extract_release_notes(&page_html);
+    if let Some((cn_name, cn_url)) = try_fetch_cn_client_asset(&fb_info.tag, proxy) {
+        fb_info.client_asset_name = cn_name;
+        fb_info.client_asset_url = cn_url;
+        fb_info.client_is_cn_build = true;
+    }
     Ok(fb_info)
+}
+
+/// Checks if our automated cloud CN workflow has published a localized build `sixm-cn-<tag>`
+/// for the given upstream protocol tag on `kxbqn03/larpcity-launcher`.
+fn try_fetch_cn_client_asset(tag: &str, proxy: Option<&str>) -> Option<(String, String)> {
+    let clean_tag = tag.trim();
+    if clean_tag.is_empty() {
+        return None;
+    }
+    let cn_tag = format!("sixm-cn-{clean_tag}");
+    let api_url = format!(
+        "https://api.github.com/repos/{LAUNCHER_SIXM_CN_REPO}/releases/tags/{}",
+        percent_encode_segment(&cn_tag)
+    );
+    let raw = get_string_with_github_mirror(&api_url, proxy, Duration::from_secs(5)).ok()?;
+    let root = serde_json::from_str::<Value>(&raw).ok()?;
+    let assets = root.get("assets")?.as_array()?;
+    for a in assets {
+        let name = a.get("name")?.as_str()?.trim();
+        let url = a.get("browser_download_url")?.as_str()?.trim();
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".zip") && lower.contains("sixm") && !url.is_empty() {
+            return Some((name.to_string(), url.to_string()));
+        }
+    }
+    None
+}
+
+fn localize_peds_client_luau(src: &str) -> String {
+    let mut out = src.to_string();
+    for (en, zh) in [
+        (r#"title = "Spawn""#, r#"title = "刷出菜单""#),
+        (r#"enter("Vehicles", vehicles)"#, r#"enter("载具列表", vehicles)"#),
+        (r#"label = "Vehicles""#, r#"label = "载具列表""#),
+        (r#"label = "Remove my vehicle""#, r#"label = "移除当前载具""#),
+        (r#"label = "Be yourself again""#, r#"label = "恢复默认角色""#),
+        (r#"Enter pick  Bksp back  F3 close"#, r#"Enter确认 Bksp返回 F3关闭"#),
+        (r#""Spawning " .. name"#, r#""正在生成 " .. name"#),
+        (r#""Becoming " .. name"#, r#""已切换外观: " .. name"#),
+    ] {
+        out = out.replace(en, zh);
+    }
+    out
 }
 
 fn apply_sixm_asset_candidate(
@@ -2229,6 +2392,57 @@ mod tests {
         fs::write(r3.join("bin").join("mods").join("sixm.dll"), b"c").unwrap();
         let m3 = SixMManager::new(&r3);
         assert!(m3.is_client_installed());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn playerlist_and_cn_resources_sync_and_snapshot_read_work() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_playerlist_cn_{nonce}"));
+        let peds_dir = tmp.join("sixm-server").join("resources").join("peds");
+        fs::create_dir_all(&peds_dir).unwrap();
+        fs::write(
+            peds_dir.join("client.luau"),
+            "label = \"Vehicles\"\nEnter pick  Bksp back  F3 close\n",
+        )
+        .unwrap();
+
+        let mgr = SixMManager::new(&tmp);
+        mgr.sync_cn_server_resources().unwrap();
+
+        let chat_dir = tmp.join("sixm-server").join("resources").join("chat");
+        assert!(chat_dir.join("resource.toml").is_file());
+        assert!(chat_dir.join("server.luau").is_file());
+        let chat_cli = fs::read_to_string(chat_dir.join("client.luau")).unwrap();
+        assert!(chat_cli.contains("联机聊天"));
+
+        let pl_dir = tmp.join("sixm-server").join("resources").join("playerlist");
+        assert!(pl_dir.join("resource.toml").is_file());
+        assert!(pl_dir.join("server.luau").is_file());
+        let pl_cli = fs::read_to_string(pl_dir.join("client.luau")).unwrap();
+        assert!(pl_cli.contains(r#"input.pressed("end")"#));
+        assert!(pl_cli.contains(r#"ui.show("hud""#));
+
+        let peds_cli = fs::read_to_string(peds_dir.join("client.luau")).unwrap();
+        assert!(peds_cli.contains("载具列表"));
+        assert!(peds_cli.contains("F3关闭"));
+
+        fs::write(
+            pl_dir.join("store.json"),
+            r#"{"online":[{"id":2,"name":"好友B","zone":0,"x":10.5,"y":20.0,"z":5.0},{"id":1,"name":"房主A","zone":1}]}"#,
+        )
+        .unwrap();
+        let snap = mgr.read_online_players_snapshot();
+        assert_eq!(snap.len(), 2);
+        assert_eq!(snap[0].id, 1);
+        assert_eq!(snap[0].name, "房主A");
+        assert_eq!(snap[0].zone, 1);
+        assert_eq!(snap[1].id, 2);
+        assert_eq!(snap[1].x, Some(10.5));
 
         let _ = fs::remove_dir_all(&tmp);
     }

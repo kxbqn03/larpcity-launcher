@@ -1,0 +1,137 @@
+name: Sync and Localize SixM CN Build
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      sixm_tag:
+        description: "Optional upstream traidy2222/sixm tag (e.g. p11.117); defaults to latest"
+        required: false
+        default: ""
+        type: string
+      force_rebuild:
+        description: "Rebuild even if sixm-cn-<tag> release already exists"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  sync-sixm-cn:
+    name: Build Localized SixM Client DLL
+    runs-on: windows-latest
+    steps:
+      - name: Checkout launcher repository
+        uses: actions/checkout@v4
+
+      - name: Resolve upstream SixM latest tag
+        id: upstream
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.sixm_tag }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:INPUT_TAG.Trim()
+          $modUrl = ""
+          $modName = ""
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/traidy2222/sixm/releases/latest" -Headers @{ "User-Agent" = "larpcity-launcher-ci" }
+            $tag = $rel.tag_name
+          } else {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/traidy2222/sixm/releases/tags/$tag" -Headers @{ "User-Agent" = "larpcity-launcher-ci" }
+          }
+          foreach ($a in $rel.assets) {
+            if ($a.name -match '^sixm-mod-.*\.zip$') {
+              $modUrl = $a.browser_download_url
+              $modName = $a.name
+              break
+            }
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw "Failed to resolve upstream SixM tag" }
+          $cnTag = "sixm-cn-$tag"
+          $exists = $false
+          gh release view $cnTag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          $shouldBuild = ($env:FORCE_REBUILD -eq 'true') -or (-not $exists)
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "cn_tag=$cnTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "mod_url=$modUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "mod_name=$modName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "should_build=$shouldBuild" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "Upstream=$tag CN_Tag=$cnTag ShouldBuild=$shouldBuild ModAsset=$modName"
+
+      - name: Setup Rust stable toolchain
+        if: steps.upstream.outputs.should_build == 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Clone upstream traidy2222/sixm
+        if: steps.upstream.outputs.should_build == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 --branch "${{ steps.upstream.outputs.tag }}" https://github.com/traidy2222/sixm.git upstream-sixm
+
+      - name: Apply automatic Chinese UI localization
+        if: steps.upstream.outputs.should_build == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/localize_sixm.py upstream-sixm
+
+      - name: Build localized sixm.dll
+        if: steps.upstream.outputs.should_build == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location upstream-sixm
+          cargo build --release -p sixm
+
+      - name: Package sixm-mod-cn bundle
+        if: steps.upstream.outputs.should_build == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist_cn, staging_cn | Out-Null
+          $builtDll = "upstream-sixm/target/release/sixm.dll"
+          if (-not (Test-Path $builtDll)) { throw "Missing compiled sixm.dll" }
+          $modUrl = "${{ steps.upstream.outputs.mod_url }}"
+          if (-not [string]::IsNullOrWhiteSpace($modUrl)) {
+            Invoke-WebRequest -Uri $modUrl -OutFile "upstream_mod.zip"
+            Expand-Archive -Path "upstream_mod.zip" -DestinationPath "staging_cn" -Force
+          }
+          $existingDll = Get-ChildItem -Path "staging_cn" -Filter "sixm.dll" -Recurse | Select-Object -First 1
+          if ($existingDll) {
+            Copy-Item $builtDll $existingDll.FullName -Force
+          } else {
+            Copy-Item $builtDll "staging_cn/sixm.dll" -Force
+          }
+          $tag = "${{ steps.upstream.outputs.tag }}"
+          $zipName = "sixm-mod-cn-$tag.zip"
+          Compress-Archive -Path "staging_cn/*" -DestinationPath "dist_cn/$zipName" -Force
+          $hash = (Get-FileHash "dist_cn/$zipName" -Algorithm SHA256).Hash.ToUpperInvariant()
+          "$hash  $zipName" | Set-Content -Path "dist_cn/SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "dist_cn/SHA256SUMS.txt"
+
+      - name: Publish Prerelease sixm-cn bundle
+        if: steps.upstream.outputs.should_build == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cnTag = "${{ steps.upstream.outputs.cn_tag }}"
+          $tag = "${{ steps.upstream.outputs.tag }}"
+          $zipPath = "dist_cn/sixm-mod-cn-$tag.zip"
+          $exists = $false
+          gh release view $cnTag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if ($exists) {
+            gh release upload $cnTag $zipPath dist_cn/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $cnTag $zipPath dist_cn/SHA256SUMS.txt --prerelease --title "SixM $tag 自动汉化客户端" --notes "基于上游 traidy2222/sixm ($tag) 自动编译并应用中文界面汉化；配合启动器服务端资源自动汉化使用。"
+          }

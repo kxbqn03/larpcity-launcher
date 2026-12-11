@@ -649,6 +649,7 @@ impl AppCore {
             "sixmStatusMeta": sixm_status_meta,
             "serverName": srv_cfg.list_name,
             "serverRunning": srv_running,
+            "serverPlayers": if srv_running { self.sixm_mgr.read_online_players_snapshot() } else { Vec::new() },
             "serverPublicAddr": server_public_addr,
             "serverLanAddr": server_lan_addr,
             "serverFingerprint": server_fp,
@@ -1333,6 +1334,7 @@ impl AppCore {
                 }
 
                 let pwd_active = self.sixm_mgr.sync_room_password_resource(&pwd)?;
+                self.sixm_mgr.sync_cn_server_resources()?;
 
                 let mut playit_note = String::new();
                 if use_playit && !self.sixm_tunnel.is_running() {
@@ -1693,6 +1695,25 @@ impl AppCore {
                 Ok(json!({ "ok": true }))
             }
 
+            "mp.getHostPlayers" => {
+                let running = self
+                    .server_handle
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|h| h.is_running());
+                let players = if running {
+                    self.sixm_mgr.read_online_players_snapshot()
+                } else {
+                    Vec::new()
+                };
+                Ok(json!({
+                    "ok": true,
+                    "running": running,
+                    "players": players
+                }))
+            }
+
             "saves.backup" => {
                 let bk = backup_saves_snapshot(&self.larp_root, "manual")?;
                 crate::logger::log_info(&format!("manual save backup created: {bk}"));
@@ -1915,10 +1936,15 @@ impl AppCore {
             "updates.installSixmClient" => {
                 let proxy = self.cfg.lock().unwrap().update_proxy.clone();
                 let tag = self.sixm_mgr.install_or_update_client(Some(&proxy), &self.emit)?;
+                let msg = if self.sixm_mgr.is_cn_edition_installed() {
+                    format!("SixM 客户端已更新至 {tag}（自动汉化版 + 联机插件已同步汉化）")
+                } else {
+                    format!("SixM 客户端已更新至 {tag}（已自动汉化聊天/玩家列表与刷车菜单插件）")
+                };
                 Ok(json!({
                     "ok": true,
                     "state": self.build_web_app_state(),
-                    "msg": format!("SixM 客户端已更新至 {tag}（原中文版已自动备份）")
+                    "msg": msg
                 }))
             }
 

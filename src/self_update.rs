@@ -62,6 +62,7 @@ pub fn check_launcher_update(proxy_setting: &str) -> LauncherUpdateInfo {
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw_json)
         && let Some(tag) = v.get("tag_name").and_then(|t| t.as_str())
         && !tag.trim().is_empty()
+        && (tag.trim().starts_with('v') || tag.trim().starts_with('V'))
     {
         info.latest_version = tag.trim().to_string();
         if let Some(html_url) = v.get("html_url").and_then(|u| u.as_str()) {
