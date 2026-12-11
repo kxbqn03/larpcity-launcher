@@ -69,6 +69,10 @@ pub struct LauncherConfig {
     pub mfg_unlocker: bool,
     #[serde(default)]
     pub fg_external_mode: bool,
+    #[serde(default)]
+    pub fg_launcher_override: bool,
+    #[serde(default)]
+    pub lossless_exe_path: String,
     pub reflex: String,
     pub texture_detail: String,
     pub nvidia_shadow_replace: String,
@@ -133,6 +137,8 @@ impl Default for LauncherConfig {
             fg_backend: "ngx".into(),
             mfg_unlocker: false,
             fg_external_mode: false,
+            fg_launcher_override: false,
+            lossless_exe_path: String::new(),
             reflex: "on".into(),
             texture_detail: "default".into(),
             nvidia_shadow_replace: "auto".into(),

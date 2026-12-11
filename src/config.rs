@@ -492,6 +492,7 @@ pub fn opt_state_to_config(
     display: &str,
     upscale: &str,
     vram: &str,
+    fg_override: bool,
     fg_engine: &str,
     fg_mult: &str,
     mfg_unlocker: bool,
@@ -519,36 +520,42 @@ pub fn opt_state_to_config(
     }
     .to_string();
 
-    let eng = fg_engine.trim().to_ascii_lowercase();
-    let norm_fg = crate::fg_addons::normalize_fg_multiplier(&eng, fg_mult);
-    match eng.as_str() {
-        "off" => {
-            cfg.fg_external_mode = false;
-            cfg.frame_generation = "off".to_string();
-            cfg.mfg_unlocker = false;
-        }
-        "external" => {
-            cfg.fg_external_mode = true;
-            cfg.frame_generation = "off".to_string();
-            cfg.no_tearing = true;
-            cfg.mfg_unlocker = false;
-            if cfg.display_mode == "fullscreen" {
-                cfg.display_mode = "fullscreen_1k".to_string();
+    cfg.fg_launcher_override = fg_override;
+    let fg_active = if fg_override {
+        let eng = fg_engine.trim().to_ascii_lowercase();
+        let norm_fg = crate::fg_addons::normalize_fg_multiplier(&eng, fg_mult);
+        match eng.as_str() {
+            "off" => {
+                cfg.fg_external_mode = false;
+                cfg.frame_generation = "off".to_string();
+                cfg.mfg_unlocker = false;
+            }
+            "external" => {
+                cfg.fg_external_mode = true;
+                cfg.frame_generation = "off".to_string();
+                cfg.no_tearing = true;
+                cfg.mfg_unlocker = false;
+                if cfg.display_mode == "fullscreen" {
+                    cfg.display_mode = "fullscreen_1k".to_string();
+                }
+            }
+            "mvfg" | "fsr" | "ditto" | "dlss" => {
+                cfg.fg_external_mode = false;
+                cfg.frame_generator = eng.clone();
+                cfg.frame_generation = norm_fg;
+                cfg.mfg_unlocker = eng == "dlss" && mfg_unlocker;
+            }
+            _ => {
+                cfg.fg_external_mode = false;
+                cfg.frame_generation = "2x".to_string();
             }
         }
-        "mvfg" | "fsr" | "ditto" | "dlss" => {
-            cfg.fg_external_mode = false;
-            cfg.frame_generator = eng.clone();
-            cfg.frame_generation = norm_fg;
-            cfg.mfg_unlocker = eng == "dlss" && mfg_unlocker;
-        }
-        _ => {
-            cfg.fg_external_mode = false;
-            cfg.frame_generation = "2x".to_string();
-        }
-    }
+        !cfg.frame_generation.eq_ignore_ascii_case("off")
+    } else {
+        cfg.fg_external_mode = false;
+        false
+    };
 
-    let fg_active = !cfg.frame_generation.eq_ignore_ascii_case("off");
     if upscale.eq_ignore_ascii_case("dittosr") {
         cfg.upscaler = "dittosr".to_string();
     } else if upscale.eq_ignore_ascii_case("native") {
@@ -572,7 +579,7 @@ pub fn opt_state_to_config(
             "taa".to_string()
         };
     } else {
-        cfg.upscaler = if cfg.frame_generator.eq_ignore_ascii_case("ditto") {
+        cfg.upscaler = if fg_override && cfg.frame_generator.eq_ignore_ascii_case("ditto") {
             "dittosr".to_string()
         } else if is_nv {
             "dlss".to_string()
@@ -677,6 +684,7 @@ pub fn config_to_opt_state(cfg: &LauncherConfig) -> Value {
         "upscale": upscale,
         "vram": vram,
         "fg": fg,
+        "fgOverride": cfg.fg_launcher_override,
         "fgEngine": fg_engine,
         "fgMult": if fg_mult == "off" { "2x" } else { &fg_mult },
         "mfgUnlocker": cfg.mfg_unlocker,

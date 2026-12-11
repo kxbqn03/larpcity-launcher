@@ -1049,18 +1049,20 @@ pub fn populate_run_environment(
     if !matches!(cfg.sharpening.as_str(), "" | "default") {
         env.insert("LARP_SHARPENING".into(), cfg.sharpening.clone());
     }
-    if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
-        env.insert("LARP_FRAME_GENERATION".into(), cfg.frame_generation.clone());
-    }
-    if !matches!(cfg.frame_generation.as_str(), "off")
-        && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
-    {
-        env.insert("LARP_FRAME_GENERATOR".into(), cfg.frame_generator.clone());
+    if cfg.fg_launcher_override {
+        if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
+            env.insert("LARP_FRAME_GENERATION".into(), cfg.frame_generation.clone());
+        }
+        if !matches!(cfg.frame_generation.as_str(), "off")
+            && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
+        {
+            env.insert("LARP_FRAME_GENERATOR".into(), cfg.frame_generator.clone());
+        }
     }
     let dittosr_dir = bin_dir.join("dittosr");
     if dittosr_dir.is_dir()
-        && (cfg.frame_generator.eq_ignore_ascii_case("ditto")
-            || cfg.upscaler.eq_ignore_ascii_case("dittosr"))
+        && (cfg.upscaler.eq_ignore_ascii_case("dittosr")
+            || (cfg.fg_launcher_override && cfg.frame_generator.eq_ignore_ascii_case("ditto")))
     {
         env.insert(
             "LARP_DITTOSR_PATH".into(),
@@ -1069,11 +1071,13 @@ pub fn populate_run_environment(
     }
 
     if is_nv {
-        if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
-            env.insert("LARP_FG_BACKEND".into(), cfg.fg_backend.clone());
-        }
-        if cfg.mfg_unlocker {
-            env.insert("LARP_MFG_UNLOCKER".into(), "1".into());
+        if cfg.fg_launcher_override {
+            if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
+                env.insert("LARP_FG_BACKEND".into(), cfg.fg_backend.clone());
+            }
+            if cfg.mfg_unlocker {
+                env.insert("LARP_MFG_UNLOCKER".into(), "1".into());
+            }
         }
         if !matches!(cfg.reflex.as_str(), "" | "f10" | "default") {
             env.insert("LARP_REFLEX".into(), cfg.reflex.clone());
@@ -1268,11 +1272,12 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
     let controls_path = data_dir.join("controls.ini");
     let game_dir = Path::new(r"C:\Game");
 
-    let build_case = |profile: &str, preset: &str, multiplayer: bool, preload: bool| {
+    let build_case = |profile: &str, preset: &str, multiplayer: bool, preload: bool, fg_override: bool| {
         let mut c = LauncherConfig::default();
         config::apply_hardware_profile_preset(&mut c, profile, preset);
         c.display_mode = "fullscreen_1k".to_string();
         c.multiplayer_enabled = multiplayer;
+        c.fg_launcher_override = fg_override;
         populate_run_environment(
             &c,
             game_dir,
@@ -1284,11 +1289,12 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
         )
     };
 
-    let amd_sp = build_case("amd_rx6750gre", "cool_60", false, false);
-    let amd_mp = build_case("amd_rx6750gre", "cool_60", true, false);
-    let nv_sp = build_case("nvidia_rtx4060", "cool_60", false, false);
-    let nv_mp = build_case("nvidia_rtx4060", "cool_60", true, false);
-    let preload = build_case("nvidia_rtx4060", "cool_60", true, true);
+    let amd_sp = build_case("amd_rx6750gre", "cool_60", false, false, true);
+    let amd_mp = build_case("amd_rx6750gre", "cool_60", true, false, true);
+    let no_override = build_case("amd_rx6750gre", "cool_60", false, false, false);
+    let nv_sp = build_case("nvidia_rtx4060", "cool_60", false, false, true);
+    let nv_mp = build_case("nvidia_rtx4060", "cool_60", true, false, true);
+    let preload = build_case("nvidia_rtx4060", "cool_60", true, true, true);
 
     let expected_controls = controls_path.to_string_lossy().into_owned();
 
@@ -1297,6 +1303,8 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
         && amd_sp.get("LARP_NO_TEARING").map(String::as_str) == Some("1")
         && amd_sp.get("LARP_FRAME_GENERATOR").map(String::as_str) == Some("mvfg")
         && amd_sp.get("LARP_FRAME_GENERATION").map(String::as_str) == Some("2x")
+        && !no_override.contains_key("LARP_FRAME_GENERATOR")
+        && !no_override.contains_key("LARP_FRAME_GENERATION")
         && !amd_sp.contains_key("LARP_D3D12_DRED")
         && amd_sp.get("LARP_DISPLAY_MODE").map(String::as_str) == Some("borderless")
         && amd_sp.get("LARP_RESOLUTION").map(String::as_str) == Some("1920x1080")

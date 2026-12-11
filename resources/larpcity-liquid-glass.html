@@ -866,6 +866,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .fg-controls-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    transition: opacity 0.18s ease;
+  }
+  .fg-controls-wrap.is-locked {
+    opacity: 0.42;
+    pointer-events: none;
+  }
+  .apple-switch.sm { gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--ink-soft); }
+  .apple-switch.sm .sw-track { width: 34px; height: 20px; }
+  .apple-switch.sm .sw-thumb { width: 16px; height: 16px; }
+  .apple-switch.sm input:checked + .sw-track .sw-thumb { transform: translateX(14px); }
 
   .cfg-toolbar {
     display: flex;
@@ -1494,7 +1508,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.0</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.1</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1611,34 +1625,42 @@
 
               <div class="opt-card fg-suite-card">
                 <div class="fg-suite-head">
-                  <div style="display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
                     <span class="opt-label">内置插帧引擎中心</span>
-                    <span class="opt-hint" id="hintFgSuite">MVFG 运动矢量 · 2x · 全卡无糊推荐</span>
+                    <label class="apple-switch sm" title="关闭=完全交由原版F10内置控制（零冲突）；开启=启动器接管并自动互斥">
+                      <input id="optFgOverride" type="checkbox" />
+                      <span class="sw-track"><span class="sw-thumb"></span></span>
+                      <span>接管插帧</span>
+                    </label>
+                    <span class="opt-hint" id="hintFgSuite">原版 F10 内置控制 · 零冲突</span>
                   </div>
                   <div class="fg-suite-actions">
                     <button id="btnFgInstallDitto" class="fg-mini-btn" title="下载安装 DittoSR 超轻量插帧库 (Vancete/DittoSR)">安装 DittoSR</button>
                     <button id="btnFgOptiscaler" class="fg-mini-btn" title="安装或开关 OptiScaler 跨卡超分/插帧代理">安装 OptiScaler</button>
+                    <button id="btnFgPickLs" class="fg-mini-btn" title="手动选择本机已安装的 LosslessScaling.exe 路径">定位小黄鸭</button>
                     <button id="btnFgLaunchLs" class="fg-mini-btn" title="启动外置小黄鸭 Lossless Scaling">小黄鸭</button>
                   </div>
                 </div>
 
-                <div class="opt-seg" id="fgEngineSeg" data-opt="fgEngine">
-                  <button class="opt-seg-btn" data-val="off">关闭</button>
-                  <button class="opt-seg-btn active" data-val="mvfg">MVFG 矢量</button>
-                  <button class="opt-seg-btn" data-val="fsr">FSR 3.1</button>
-                  <button class="opt-seg-btn" data-val="ditto">DittoSR</button>
-                  <button class="opt-seg-btn" data-val="dlss">DLSS</button>
-                  <button class="opt-seg-btn" data-val="external">外置小黄鸭</button>
-                </div>
-
-                <div class="fg-mult-row">
-                  <div class="opt-seg fg-mult-seg" id="fgMultSeg" data-opt="fgMult">
-                    <button class="opt-seg-btn active" data-val="2x">2x</button>
-                    <button class="opt-seg-btn" data-val="3x">3x</button>
-                    <button class="opt-seg-btn" data-val="4x">4x</button>
-                    <button class="opt-seg-btn" data-val="6x">6x</button>
+                <div id="fgControlsWrap" class="fg-controls-wrap is-locked">
+                  <div class="opt-seg" id="fgEngineSeg" data-opt="fgEngine">
+                    <button class="opt-seg-btn" data-val="off">关闭</button>
+                    <button class="opt-seg-btn active" data-val="mvfg">MVFG 矢量</button>
+                    <button class="opt-seg-btn" data-val="fsr">FSR 3.1</button>
+                    <button class="opt-seg-btn" data-val="ditto">DittoSR</button>
+                    <button class="opt-seg-btn" data-val="dlss">DLSS</button>
+                    <button class="opt-seg-btn" data-val="external">外置小黄鸭</button>
                   </div>
-                  <span id="fgEngineDesc" class="fg-engine-desc">原生运动矢量 + 深度缓冲，A/N/I 全卡通用支持 2x~6x，小地图与字幕零鬼影。</span>
+
+                  <div class="fg-mult-row">
+                    <div class="opt-seg fg-mult-seg" id="fgMultSeg" data-opt="fgMult">
+                      <button class="opt-seg-btn active" data-val="2x">2x</button>
+                      <button class="opt-seg-btn" data-val="3x">3x</button>
+                      <button class="opt-seg-btn" data-val="4x">4x</button>
+                      <button class="opt-seg-btn" data-val="6x">6x</button>
+                    </div>
+                    <span id="fgEngineDesc" class="fg-engine-desc">已关闭启动器插帧接管：不注入任何插帧环境变量，完全交由游戏内 F10 菜单控制，绝不冲突。</span>
+                  </div>
                 </div>
               </div>
 
@@ -1989,6 +2011,7 @@
     upscale: "fsr",
     vram: "full",
     fg: true,
+    fgOverride: false,
     fgEngine: "mvfg",
     fgMult: "2x",
     mfgUnlocker: false,
@@ -2695,7 +2718,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.0");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.1");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -2798,14 +2821,22 @@
     if (meta.mults.length && !meta.mults.includes(optState.fgMult)) {
       optState.fgMult = meta.mults[0];
     }
-    optState.fg = eng !== "off" && eng !== "external";
+    const overrideOn = !!optState.fgOverride;
+    optState.fg = overrideOn && eng !== "off" && eng !== "external";
+
+    $("#optFgOverride").checked = overrideOn;
+    $("#fgControlsWrap").classList.toggle("is-locked", !overrideOn);
 
     $("#hintThermal").textContent = tHints[optState.thermal] || "60fps";
     $("#hintDisplay").textContent = dHints[optState.display] || "1920×1080";
     $("#hintUpscale").textContent = uHints[optState.upscale] || "fsr";
     $("#hintVram").textContent = vHints[optState.vram] || "default";
-    $("#hintFgSuite").textContent = meta.mults.length ? `${meta.name} · ${optState.fgMult}` : meta.name;
-    $("#fgEngineDesc").textContent = meta.desc;
+    $("#hintFgSuite").textContent = !overrideOn
+      ? "原版 F10 内置控制 · 零冲突"
+      : (meta.mults.length ? `${meta.name} · ${optState.fgMult}` : meta.name);
+    $("#fgEngineDesc").textContent = !overrideOn
+      ? "已关闭启动器插帧接管：不注入任何插帧环境变量，完全交由游戏内 F10 菜单控制，绝不冲突。"
+      : meta.desc;
 
     const modeLabel = optState.thermal === "quiet" ? "低温静音" : (optState.thermal === "smart" ? "智能 60 FPS 无撕裂" : "极致不锁帧");
     const gpuShort = $("#hwStripTitle").textContent.replace("自动检测：", "").split("·")[0].trim();
@@ -2835,6 +2866,11 @@
     btnOpti.textContent = cachedFgAddons.optiscalerInstalled
       ? (cachedFgAddons.optiscalerActive ? "OptiScaler: 已启用" : "OptiScaler: 已停用")
       : "安装 OptiScaler";
+
+    const btnPickLs = $("#btnFgPickLs");
+    btnPickLs.classList.toggle("is-active", !!cachedFgAddons.losslessPath);
+    btnPickLs.textContent = cachedFgAddons.losslessPath ? "小黄鸭已绑定 ✓" : "定位小黄鸭";
+    btnPickLs.title = cachedFgAddons.losslessPath || "手动选择本机 LosslessScaling.exe 路径";
 
     const btnLs = $("#btnFgLaunchLs");
     btnLs.classList.toggle("is-active", !!cachedFgAddons.losslessPath);
@@ -2872,10 +2908,17 @@
     });
   });
 
+  $("#optFgOverride").onchange = (e) => {
+    optState.fgOverride = !!e.target.checked;
+    syncOptToDynAndUi();
+    toast(optState.fgOverride ? "已开启启动器插帧接管（可任选 6 引擎 · 点右上应用生效）" : "已切回原版 F10 内置控制（零冲突不覆盖 · 点右上应用生效）");
+  };
+
   $("#btnFgInstallDitto").onclick = async () => {
     if (!isDesktop) {
       cachedFgAddons.dittoInstalled = true;
       cachedFgAddons.dittoVersion = "v0.7.1";
+      optState.fgOverride = true;
       optState.fgEngine = "ditto";
       optState.fgMult = "2x";
       syncOptToDynAndUi();
@@ -2915,6 +2958,15 @@
     finally { btn.disabled = false; syncOptToDynAndUi(); }
   };
 
+  $("#btnFgPickLs").onclick = async () => {
+    if (!isDesktop) return toast("桌面版可手动浏览选择本机 LosslessScaling.exe 路径");
+    try {
+      const res = await hostCall("fg.selectLosslessPath");
+      if (res?.state) hydrateAppState(res.state);
+      if (res?.msg) toast(res.msg);
+    } catch (e) { toast(`绑定路径失败：${e.message || e}`); }
+  };
+
   $("#btnFgLaunchLs").onclick = async () => {
     if (!isDesktop) return toast("桌面版将自动拉起已安装的 Lossless Scaling（小黄鸭）");
     try {
@@ -2935,7 +2987,7 @@
       toast(res?.msg || "已重新按当前显卡自动识别并恢复推荐配置");
       return;
     }
-    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, fgEngine: "mvfg", fgMult: "2x", mfgUnlocker: false, crashFix: true, weather: false, autoOsd: true });
+    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, fgOverride: false, fgEngine: "mvfg", fgMult: "2x", mfgUnlocker: false, crashFix: true, weather: false, autoOsd: true });
     syncOptToDynAndUi();
     toast("已恢复本机自动推荐档");
   };
@@ -3450,7 +3502,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.0";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.1";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

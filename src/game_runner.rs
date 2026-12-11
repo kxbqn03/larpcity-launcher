@@ -773,24 +773,26 @@ pub fn build_launch_env(
     if !matches!(cfg.sharpening.as_str(), "" | "default") {
         env.insert("LARP_SHARPENING".to_string(), cfg.sharpening.clone());
     }
-    if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
-        env.insert(
-            "LARP_FRAME_GENERATION".to_string(),
-            cfg.frame_generation.clone(),
-        );
-    }
-    if !matches!(cfg.frame_generation.as_str(), "off")
-        && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
-    {
-        env.insert(
-            "LARP_FRAME_GENERATOR".to_string(),
-            cfg.frame_generator.clone(),
-        );
+    if cfg.fg_launcher_override {
+        if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
+            env.insert(
+                "LARP_FRAME_GENERATION".to_string(),
+                cfg.frame_generation.clone(),
+            );
+        }
+        if !matches!(cfg.frame_generation.as_str(), "off")
+            && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
+        {
+            env.insert(
+                "LARP_FRAME_GENERATOR".to_string(),
+                cfg.frame_generator.clone(),
+            );
+        }
     }
     let dittosr_dir = bin_dir.join("dittosr");
     if dittosr_dir.is_dir()
-        && (cfg.frame_generator.eq_ignore_ascii_case("ditto")
-            || cfg.upscaler.eq_ignore_ascii_case("dittosr"))
+        && (cfg.upscaler.eq_ignore_ascii_case("dittosr")
+            || (cfg.fg_launcher_override && cfg.frame_generator.eq_ignore_ascii_case("ditto")))
     {
         env.insert(
             "LARP_DITTOSR_PATH".to_string(),
@@ -799,11 +801,13 @@ pub fn build_launch_env(
     }
 
     if is_nv {
-        if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
-            env.insert("LARP_FG_BACKEND".to_string(), cfg.fg_backend.clone());
-        }
-        if cfg.mfg_unlocker {
-            env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
+        if cfg.fg_launcher_override {
+            if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
+                env.insert("LARP_FG_BACKEND".to_string(), cfg.fg_backend.clone());
+            }
+            if cfg.mfg_unlocker {
+                env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
+            }
         }
         if !matches!(cfg.reflex.as_str(), "" | "f10" | "default") {
             env.insert("LARP_REFLEX".to_string(), cfg.reflex.clone());

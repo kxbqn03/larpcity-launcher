@@ -486,7 +486,7 @@ impl AppCore {
                 "isLowPageFile": commit.is_low_page_file,
             },
             "opt": opt,
-            "fgAddons": fg_addons::probe_fg_addons(&self.larp_root),
+            "fgAddons": fg_addons::probe_fg_addons(&self.larp_root, &cfg.lossless_exe_path),
             "multiplayerEnabled": cfg.multiplayer_enabled,
             "isGameRunning": is_larp_running(),
             "dynItems": dyn_json,
@@ -789,6 +789,7 @@ impl AppCore {
                 let display = get_str("display", "fs1k");
                 let upscale = get_str("upscale", "fsr");
                 let vram = get_str("vram", "full");
+                let fg_override = get_bool("fgOverride", false);
                 let fg = get_bool("fg", true);
                 let fg_engine_raw = get_str("fgEngine", "");
                 let fg_engine = if fg_engine_raw.trim().is_empty() {
@@ -818,6 +819,7 @@ impl AppCore {
                         &display,
                         &upscale,
                         &vram,
+                        fg_override,
                         &fg_engine,
                         &fg_mult,
                         mfg_unlocker,
@@ -828,8 +830,13 @@ impl AppCore {
                     cfg.clone()
                 };
 
-                if updated_cfg.frame_generator.eq_ignore_ascii_case("ditto")
-                    && fg_addons::probe_fg_addons(&self.larp_root).ditto_installed
+                if updated_cfg.fg_launcher_override && updated_cfg.fg_external_mode {
+                    let _ = fg_addons::set_optiscaler_active(&self.larp_root, false);
+                }
+                if updated_cfg.fg_launcher_override
+                    && updated_cfg.frame_generator.eq_ignore_ascii_case("ditto")
+                    && fg_addons::probe_fg_addons(&self.larp_root, &updated_cfg.lossless_exe_path)
+                        .ditto_installed
                 {
                     let _ = fg_addons::ensure_dittosr_ini(&self.larp_root, true);
                 }
@@ -842,11 +849,13 @@ impl AppCore {
                     if !matches!(updated_cfg.upscaler_scale.as_str(), "" | "f10") {
                         updates.insert("upscaler_mode".to_string(), updated_cfg.upscaler_scale.clone());
                     }
-                    updates.insert("frame_generation".to_string(), updated_cfg.frame_generation.clone());
-                    if !updated_cfg.frame_generation.eq_ignore_ascii_case("off")
-                        && !matches!(updated_cfg.frame_generator.as_str(), "" | "f10" | "default")
-                    {
-                        updates.insert("frame_generator".to_string(), updated_cfg.frame_generator.clone());
+                    if updated_cfg.fg_launcher_override {
+                        updates.insert("frame_generation".to_string(), updated_cfg.frame_generation.clone());
+                        if !updated_cfg.frame_generation.eq_ignore_ascii_case("off")
+                            && !matches!(updated_cfg.frame_generator.as_str(), "" | "f10" | "default")
+                        {
+                            updates.insert("frame_generator".to_string(), updated_cfg.frame_generator.clone());
+                        }
                     }
                     updates.insert(
                         "weather_fix".to_string(),
@@ -882,6 +891,7 @@ impl AppCore {
                 let ver = fg_addons::install_dittosr(&self.larp_root, &proxy, &cancel, Some(&self.emit))?;
                 {
                     let mut cfg = self.cfg.lock().unwrap();
+                    cfg.fg_launcher_override = true;
                     cfg.fg_external_mode = false;
                     cfg.frame_generator = "ditto".to_string();
                     cfg.frame_generation = "2x".to_string();
@@ -917,12 +927,35 @@ impl AppCore {
             }
 
             "fg.launchLossless" => {
-                let msg = fg_addons::launch_lossless_scaling(&self.larp_root)?;
+                let custom = self.cfg.lock().unwrap().lossless_exe_path.clone();
+                let msg = fg_addons::launch_lossless_scaling(&self.larp_root, &custom)?;
                 Ok(json!({
                     "ok": true,
                     "state": self.build_web_app_state(),
                     "msg": msg
                 }))
+            }
+
+            "fg.selectLosslessPath" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("选择本机 LosslessScaling.exe")
+                    .add_filter("可执行文件", &["exe"])
+                    .pick_file()
+                {
+                    let p_str = path.to_string_lossy().to_string();
+                    {
+                        let mut cfg = self.cfg.lock().unwrap();
+                        cfg.lossless_exe_path = p_str.clone();
+                        save_unified(&self.larp_root, &cfg)?;
+                    }
+                    Ok(json!({
+                        "ok": true,
+                        "state": self.build_web_app_state(),
+                        "msg": format!("已绑定小黄鸭路径：{p_str}")
+                    }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "未更改小黄鸭路径" }))
+                }
             }
 
             "dyn.save" => {

@@ -62,7 +62,14 @@ where
     None
 }
 
-fn find_lossless_exe(larp_root: &Path) -> Option<PathBuf> {
+fn find_lossless_exe(larp_root: &Path, custom_path: &str) -> Option<PathBuf> {
+    let trimmed = custom_path.trim();
+    if !trimmed.is_empty() {
+        let p = PathBuf::from(trimmed);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
     let mut candidates = vec![
         PathBuf::from(r"C:\Program Files (x86)\Steam\steamapps\common\Lossless Scaling\LosslessScaling.exe"),
         PathBuf::from(r"C:\Program Files\Steam\steamapps\common\Lossless Scaling\LosslessScaling.exe"),
@@ -78,7 +85,7 @@ fn find_lossless_exe(larp_root: &Path) -> Option<PathBuf> {
 }
 
 /// Inspect availability of all built-in and optional frame-generation engines.
-pub fn probe_fg_addons(larp_root: &Path) -> FgAddonsStatus {
+pub fn probe_fg_addons(larp_root: &Path, custom_lossless: &str) -> FgAddonsStatus {
     let bin = larp_root.join("bin");
     let mvfg_ready = bin.join("larp.exe").is_file();
     let fsr_ready = bin
@@ -123,7 +130,7 @@ pub fn probe_fg_addons(larp_root: &Path) -> FgAddonsStatus {
         String::new()
     };
 
-    let lossless_path = find_lossless_exe(larp_root)
+    let lossless_path = find_lossless_exe(larp_root, custom_lossless)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
 
@@ -584,8 +591,8 @@ pub fn set_optiscaler_active(larp_root: &Path, active: bool) -> Result<String, S
 }
 
 /// Launch installed `LosslessScaling.exe` or open Steam Store page if not found.
-pub fn launch_lossless_scaling(larp_root: &Path) -> Result<String, String> {
-    if let Some(exe) = find_lossless_exe(larp_root) {
+pub fn launch_lossless_scaling(larp_root: &Path, custom_path: &str) -> Result<String, String> {
+    if let Some(exe) = find_lossless_exe(larp_root, custom_path) {
         Command::new(&exe)
             .current_dir(exe.parent().unwrap_or(larp_root))
             .spawn()
@@ -597,7 +604,7 @@ pub fn launch_lossless_scaling(larp_root: &Path) -> Result<String, String> {
         .args(["/C", "start", "", url])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
-    Ok("未在本机默认 Steam 路径检测到小黄鸭，已为你打开 Lossless Scaling 页面；若已安装请手动运行即可配合外置模式使用".to_string())
+    Ok("未在本机检测到小黄鸭，请点「定位小黄鸭」手动指定已安装的 LosslessScaling.exe，或从 Steam 正版商店获取".to_string())
 }
 
 #[cfg(test)]
@@ -659,7 +666,7 @@ mod tests {
         assert!(bin.join("OptiScaler.ini").is_file());
         assert!(manifest_path(&root).is_file());
 
-        let status = probe_fg_addons(&root);
+        let status = probe_fg_addons(&root, "");
         assert!(status.optiscaler_installed);
         assert!(status.optiscaler_active);
 
