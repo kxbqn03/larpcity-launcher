@@ -1508,7 +1508,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.2</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.3</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1534,7 +1534,7 @@
             <div class="card-head" style="gap:14px;flex-wrap:nowrap;align-items:center;margin-bottom:18px;">
               <div style="min-width:0;flex:1;">
                 <div class="card-title" style="font-size:16px;">配置与微调</div>
-                <div class="card-meta" id="cfgSubMeta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">已自动识别本机硬件并应用最稳参数 · 可按需微调</div>
+                <div class="card-meta" id="cfgSubMeta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">已自动识别本机硬件 · 参数写入 settings.ini 且绝不锁定游戏内 F10 实时修改</div>
               </div>
 
               <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;white-space:nowrap;">
@@ -1645,8 +1645,8 @@
                 <div id="fgControlsWrap" class="fg-controls-wrap is-locked">
                   <div class="opt-seg" id="fgEngineSeg" data-opt="fgEngine">
                     <button class="opt-seg-btn" data-val="off">关闭</button>
-                    <button class="opt-seg-btn active" data-val="mvfg">MVFG 矢量</button>
-                    <button class="opt-seg-btn" data-val="fsr">FSR 3.1</button>
+                    <button class="opt-seg-btn" data-val="mvfg">MVFG 矢量</button>
+                    <button class="opt-seg-btn active" data-val="fsr">FSR 3.1</button>
                     <button class="opt-seg-btn" data-val="ditto">DittoSR</button>
                     <button class="opt-seg-btn" data-val="dlss">DLSS</button>
                     <button class="opt-seg-btn" data-val="external">外置小黄鸭</button>
@@ -2012,7 +2012,7 @@
     vram: "full",
     fg: true,
     fgOverride: false,
-    fgEngine: "mvfg",
+    fgEngine: "fsr",
     fgMult: "2x",
     mfgUnlocker: false,
     crashFix: true,
@@ -2718,7 +2718,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.2");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.3");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -2799,11 +2799,11 @@
 
   const FG_ENGINE_META = {
     off:      { name: "关闭插帧", mults: [], desc: "原生直出不插帧：零插帧开销与最低操作延迟。" },
-    mvfg:     { name: "MVFG 矢量", mults: ["2x", "3x", "4x", "6x"], desc: "原生运动矢量 + 深度缓冲，A/N/I 全卡通用 2x~6x，小地图与字幕零鬼影。" },
-    fsr:      { name: "FSR 3.1", mults: ["2x"], desc: "AMD FidelityFX 帧生成（2x）：成熟稳定全卡兼容，配合 FSR 3.1 画面通透。" },
+    mvfg:     { name: "MVFG 矢量", mults: ["2x", "3x", "4x", "6x"], desc: "实验性全卡 2x~6x 矢量插帧：部分 AMD 显卡单帧 GPU 开销较重，推荐先试 FSR 3.1。" },
+    fsr:      { name: "FSR 3.1", mults: ["2x"], desc: "FSR 3.1（AMD 显卡首选 · 官方原厂低开销 2x）：运动矢量低鬼影，不拖累原生帧。" },
     ditto:    { name: "DittoSR", mults: ["2x"], desc: "DittoSR 超轻量插帧（SGSR2 · 2x）：极低显存与温耗占用，低温静音优选。" },
     dlss:     { name: "DLSS / MFG", mults: ["2x", "3x", "4x"], desc: "NVIDIA 原生 DLSS-G 硬件光流插帧（2x~4x），推荐配合 Reflex 降低延迟。" },
-    external: { name: "外置小黄鸭", mults: [], desc: "外置小黄鸭 (Lossless Scaling) 模式：自动关闭内置插帧 + 切无边框防撕裂，避免双插帧冲突。" }
+    external: { name: "外置小黄鸭", mults: [], desc: "外置小黄鸭 (Lossless Scaling) 模式：自动关闭内置插帧 + 切无边框模式，避免双插帧冲突。" }
   };
 
   function syncOptToDynAndUi() {
@@ -2815,7 +2815,7 @@
     const vramStr = detectedVramGb > 0 ? `${detectedVramGb}G 满血 (default)` : "满血释放 (default)";
     const vHints = { safe: "6G 保守 (2500MB)", full: vramStr, auto: "官方自动" };
 
-    const eng = FG_ENGINE_META[optState.fgEngine] ? optState.fgEngine : "mvfg";
+    const eng = FG_ENGINE_META[optState.fgEngine] ? optState.fgEngine : "fsr";
     optState.fgEngine = eng;
     const meta = FG_ENGINE_META[eng];
     if (meta.mults.length && !meta.mults.includes(optState.fgMult)) {
@@ -2987,7 +2987,7 @@
       toast(res?.msg || "已重新按当前显卡自动识别并恢复推荐配置");
       return;
     }
-    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, fgOverride: false, fgEngine: "mvfg", fgMult: "2x", mfgUnlocker: false, crashFix: true, weather: false, autoOsd: true });
+    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, fgOverride: false, fgEngine: "fsr", fgMult: "2x", mfgUnlocker: false, crashFix: true, weather: false, autoOsd: true });
     syncOptToDynAndUi();
     toast("已恢复本机自动推荐档");
   };
@@ -3502,7 +3502,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.2";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.3";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

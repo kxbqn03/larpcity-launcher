@@ -188,7 +188,9 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.frame_generator = "dlss".into();
                 cfg.frame_generation = "2x".into();
                 cfg.fg_backend = "ngx".into();
+                cfg.fg_launcher_override = false;
                 cfg.mfg_unlocker = false;
+                cfg.no_tearing = false;
                 cfg.reflex = "on".into();
                 cfg.texture_detail = "default".into();
                 cfg.kept_mips_mb = "256".into();
@@ -197,11 +199,12 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.dstorage_staging_mb = "64".into();
                 cfg.preload_threads = "1".into();
                 cfg.pipeline_hold_priority = "below".into();
-                cfg.keep_drawn_pipelines = true;
-                cfg.opt_copy_batch = true;
+                cfg.keep_drawn_pipelines = false;
+                cfg.keep_world_load = false;
+                cfg.opt_copy_batch = false;
                 cfg.pipeline_blobs_memory_mb = "128".into();
                 cfg.audio_lock = true;
-                cfg.d3d12_dred = true;
+                cfg.d3d12_dred = false;
                 cfg.byte_views_off = false;
                 cfg.agility_off = false;
                 cfg.skip_intro = true;
@@ -218,7 +221,9 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.frame_generator = "f10".into();
                 cfg.frame_generation = "f10".into();
                 cfg.fg_backend = "ngx".into();
+                cfg.fg_launcher_override = false;
                 cfg.mfg_unlocker = false;
+                cfg.no_tearing = false;
                 cfg.reflex = "on".into();
                 cfg.texture_detail = "default".into();
                 cfg.kept_mips_mb = "default".into();
@@ -228,7 +233,8 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.preload_threads = "auto".into();
                 cfg.pipeline_hold_priority = "below".into();
                 cfg.keep_drawn_pipelines = false;
-                cfg.opt_copy_batch = true;
+                cfg.keep_world_load = false;
+                cfg.opt_copy_batch = false;
                 cfg.pipeline_blobs_memory_mb = "128".into();
                 cfg.audio_lock = true;
                 cfg.d3d12_dred = false;
@@ -249,7 +255,9 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.frame_generator = "dlss".into();
                 cfg.frame_generation = "f10".into();
                 cfg.fg_backend = "ngx".into();
+                cfg.fg_launcher_override = false;
                 cfg.mfg_unlocker = false;
+                cfg.no_tearing = false;
                 cfg.reflex = "on".into();
                 cfg.texture_detail = "default".into();
                 cfg.kept_mips_mb = "256".into();
@@ -258,11 +266,12 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
                 cfg.dstorage_staging_mb = "64".into();
                 cfg.preload_threads = "auto".into();
                 cfg.pipeline_hold_priority = "below".into();
-                cfg.keep_drawn_pipelines = true;
-                cfg.opt_copy_batch = true;
+                cfg.keep_drawn_pipelines = false;
+                cfg.keep_world_load = false;
+                cfg.opt_copy_batch = false;
                 cfg.pipeline_blobs_memory_mb = "128".into();
                 cfg.audio_lock = true;
-                cfg.d3d12_dred = true;
+                cfg.d3d12_dred = false;
                 cfg.byte_views_off = false;
                 cfg.agility_off = false;
                 cfg.skip_intro = true;
@@ -283,25 +292,27 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
             cfg.upscaler = "fsr".into();
             cfg.upscaler_scale = "f10".into();
             cfg.sharpening = "0.5".into();
-            cfg.frame_generator = "mvfg".into();
+            cfg.frame_generator = "fsr".into();
             cfg.frame_generation = "2x".into();
+            cfg.fg_launcher_override = false;
             cfg.fg_external_mode = false;
             cfg.fsr_version = "3.1".into();
             cfg.fsr_fg_version = "auto".into();
             cfg.antilag2 = "default".into();
-            cfg.no_tearing = true;
+            cfg.no_tearing = false;
             cfg.even_pacing = false;
             cfg.pipeline_wait_ms = "8".into();
             cfg.dstorage_staging_mb = "64".into();
             cfg.preload_threads = "6".into();
             cfg.pipeline_hold_priority = "below".into();
             cfg.amd_no_live_quads = "all".into();
-            cfg.opt_copy_batch = true;
+            cfg.opt_copy_batch = false;
             cfg.pipeline_blobs_memory_mb = "128".into();
-            cfg.keep_drawn_pipelines = true;
-            cfg.keep_world_load = true;
+            cfg.keep_drawn_pipelines = false;
+            cfg.keep_world_load = false;
             cfg.quad_prewarm = false;
             cfg.audio_lock = true;
+            cfg.d3d12_dred = false;
             cfg.skip_intro = true;
         }
         "balanced_60" => {
@@ -311,18 +322,21 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
             cfg.upscaler = "fsr".into();
             cfg.fsr_version = "3.1".into();
             cfg.sharpening = "0.3".into();
+            cfg.frame_generator = "fsr".into();
             cfg.frame_generation = "off".into();
-            cfg.no_tearing = true;
+            cfg.fg_launcher_override = false;
+            cfg.no_tearing = false;
             cfg.even_pacing = false;
             cfg.preload_threads = "10".into();
             cfg.pipeline_hold_priority = "normal".into();
             cfg.amd_no_live_quads = "all".into();
-            cfg.opt_copy_batch = true;
+            cfg.opt_copy_batch = false;
             cfg.pipeline_blobs_memory_mb = "128".into();
-            cfg.keep_drawn_pipelines = true;
-            cfg.keep_world_load = true;
+            cfg.keep_drawn_pipelines = false;
+            cfg.keep_world_load = false;
             cfg.quad_prewarm = false;
             cfg.audio_lock = true;
+            cfg.d3d12_dred = false;
             cfg.skip_intro = true;
         }
         _ => {
@@ -332,7 +346,9 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
             cfg.kept_mips_mb = "256".into();
             cfg.upscaler = "fsr".into();
             cfg.fsr_version = "auto".into();
+            cfg.frame_generator = "fsr".into();
             cfg.frame_generation = "f10".into();
+            cfg.fg_launcher_override = false;
             cfg.no_tearing = false;
             cfg.even_pacing = false;
             cfg.preload_threads = "auto".into();
@@ -340,10 +356,11 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
             cfg.amd_no_live_quads = "all".into();
             cfg.opt_copy_batch = false;
             cfg.pipeline_blobs_memory_mb = "default".into();
-            cfg.keep_drawn_pipelines = true;
+            cfg.keep_drawn_pipelines = false;
             cfg.keep_world_load = false;
             cfg.quad_prewarm = false;
             cfg.audio_lock = true;
+            cfg.d3d12_dred = false;
             cfg.skip_intro = true;
         }
     }
@@ -533,7 +550,6 @@ pub fn opt_state_to_config(
             "external" => {
                 cfg.fg_external_mode = true;
                 cfg.frame_generation = "off".to_string();
-                cfg.no_tearing = true;
                 cfg.mfg_unlocker = false;
                 if cfg.display_mode == "fullscreen" {
                     cfg.display_mode = "fullscreen_1k".to_string();
@@ -662,7 +678,7 @@ pub fn config_to_opt_state(cfg: &LauncherConfig) -> Value {
                 if normalize_profile(&cfg.hardware_profile) == "nvidia_rtx4060" {
                     "dlss".to_string()
                 } else {
-                    "mvfg".to_string()
+                    "fsr".to_string()
                 }
             }
         }

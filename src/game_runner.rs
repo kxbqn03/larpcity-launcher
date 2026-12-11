@@ -723,28 +723,23 @@ pub fn build_launch_env(
         "LARP_FSR_PATH".to_string(),
         bin_dir.join("fsr").to_string_lossy().to_string(),
     );
-    let frame_rate = match cfg.frame_rate.as_str() {
-        "30" | "40" | "60" => cfg.frame_rate.as_str(),
-        _ => "60",
-    };
-    env.insert("LARP_FRAME_RATE".to_string(), frame_rate.to_string());
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir() {
+        env.insert(
+            "LARP_DITTOSR_PATH".to_string(),
+            dittosr_dir.to_string_lossy().to_string(),
+        );
+    }
+
     env.insert("LARP_DS_TRIGGERS".to_string(), "1".to_string());
     env.insert("LARP_PROMPTS".to_string(), "auto".to_string());
     env.insert("LARP_TRAINER".to_string(), "1".to_string());
-    env.insert("LARP_LANGUAGE".to_string(), cfg.language.clone());
 
-    let eff_mode = if cfg.display_mode == "fullscreen_1k" {
-        "borderless"
-    } else {
-        cfg.display_mode.as_str()
-    };
-    let eff_res = if cfg.display_mode == "fullscreen_1k" {
-        "1920x1080"
-    } else {
-        cfg.resolution.as_str()
+    let eff_mode = match cfg.display_mode.as_str() {
+        "fullscreen_1k" | "borderless" => "borderless",
+        other => other,
     };
     env.insert("LARP_DISPLAY_MODE".to_string(), eff_mode.to_string());
-    env.insert("LARP_RESOLUTION".to_string(), eff_res.to_string());
 
     if cfg.skip_intro {
         env.insert("LARP_SKIP_INTRO".to_string(), "1".to_string());
@@ -758,168 +753,24 @@ pub fn build_launch_env(
         );
     }
 
-    if !matches!(cfg.upscaler.as_str(), "" | "f10" | "default") {
-        env.insert("LARP_UPSCALER".to_string(), cfg.upscaler.clone());
-    }
-    if !matches!(
-        cfg.upscaler_scale.as_str(),
-        "" | "f10" | "default" | "native"
-    ) {
-        env.insert(
-            "LARP_UPSCALER_SCALE".to_string(),
-            cfg.upscaler_scale.clone(),
-        );
-    }
-    if !matches!(cfg.sharpening.as_str(), "" | "default") {
-        env.insert("LARP_SHARPENING".to_string(), cfg.sharpening.clone());
-    }
-    if cfg.fg_launcher_override {
-        if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
-            env.insert(
-                "LARP_FRAME_GENERATION".to_string(),
-                cfg.frame_generation.clone(),
-            );
-        }
-        if !matches!(cfg.frame_generation.as_str(), "off")
-            && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
-        {
-            env.insert(
-                "LARP_FRAME_GENERATOR".to_string(),
-                cfg.frame_generator.clone(),
-            );
-        }
-    }
-    let dittosr_dir = bin_dir.join("dittosr");
-    if dittosr_dir.is_dir()
-        && (cfg.upscaler.eq_ignore_ascii_case("dittosr")
-            || (cfg.fg_launcher_override && cfg.frame_generator.eq_ignore_ascii_case("ditto")))
-    {
-        env.insert(
-            "LARP_DITTOSR_PATH".to_string(),
-            dittosr_dir.to_string_lossy().to_string(),
-        );
-    }
-
-    if is_nv {
-        if cfg.fg_launcher_override {
-            if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
-                env.insert("LARP_FG_BACKEND".to_string(), cfg.fg_backend.clone());
-            }
-            if cfg.mfg_unlocker {
-                env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
-            }
-        }
-        if !matches!(cfg.reflex.as_str(), "" | "f10" | "default") {
-            env.insert("LARP_REFLEX".to_string(), cfg.reflex.clone());
-        }
-        if !matches!(cfg.texture_detail.as_str(), "" | "f10" | "default") {
-            env.insert(
-                "LARP_TEXTURE_DETAIL".to_string(),
-                cfg.texture_detail.clone(),
-            );
-        }
-        if !matches!(cfg.nvidia_shadow_replace.as_str(), "" | "auto") {
-            env.insert(
-                "LARP_NVIDIA_SHADOW_REPLACE".to_string(),
-                cfg.nvidia_shadow_replace.clone(),
-            );
-        }
-        if cfg.d3d12_dred {
-            env.insert("LARP_D3D12_DRED".to_string(), "1".to_string());
-        }
-        if cfg.byte_views_off {
-            env.insert("LARP_BYTE_VIEWS".to_string(), "0".to_string());
-        }
-        if cfg.agility_off {
-            env.insert("LARP_AGILITY".to_string(), "0".to_string());
-        }
-    } else {
-        if !matches!(cfg.fsr_version.as_str(), "" | "auto" | "default") {
-            env.insert("LARP_FSR_VERSION".to_string(), cfg.fsr_version.clone());
-        }
-        if !matches!(cfg.fsr_fg_version.as_str(), "" | "auto" | "default") {
-            env.insert(
-                "LARP_FSR_FG_VERSION".to_string(),
-                cfg.fsr_fg_version.clone(),
-            );
-        }
-        if !matches!(cfg.antilag2.as_str(), "" | "default") {
-            env.insert("LARP_ANTILAG2".to_string(), cfg.antilag2.clone());
-        }
-        if cfg.no_tearing {
-            env.insert("LARP_NO_TEARING".to_string(), "1".to_string());
-        }
-        if cfg.even_pacing {
-            env.insert("LARP_EVEN_PACING".to_string(), "1".to_string());
-        }
-        if cfg.keep_world_load {
-            env.insert("LARP_KEEP_WORLD_LOAD".to_string(), "1".to_string());
-        }
-        if cfg.quad_prewarm {
-            env.insert("LARP_QUAD_PREWARM".to_string(), "1".to_string());
-        }
-        if cfg.amd_no_live_quads == "short3" {
-            env.insert(
-                "LARP_NO_LIVE_QUADS".to_string(),
-                "43fc2af1f70920f1,59b1ba494f18c894,c10e7d95d8266d2a".to_string(),
-            );
-        } else if cfg.amd_no_live_quads == "off" {
-            env.insert("LARP_NO_LIVE_QUADS".to_string(), "0".to_string());
-        }
-    }
-
-    if !matches!(cfg.kept_mips_mb.as_str(), "" | "default") {
-        env.insert("LARP_KEPT_MIPS_MB".to_string(), cfg.kept_mips_mb.clone());
-    }
-    env.insert(
-        "LARP_PIPELINE_WAIT_MS".to_string(),
-        cfg.pipeline_wait_ms.clone(),
-    );
-    env.insert(
-        "LARP_DSTORAGE_STAGING_MB".to_string(),
-        cfg.dstorage_staging_mb.clone(),
-    );
-    let eff_threads = normalize_preload_threads(&cfg.preload_threads);
-    if !matches!(eff_threads.as_str(), "" | "auto" | "default") {
-        env.insert("LARP_PRELOAD_THREADS".to_string(), eff_threads);
-    }
-    if matches!(cfg.pipeline_hold_priority.as_str(), "below" | "normal") {
-        env.insert(
-            "LARP_PIPELINE_HOLD_PRIORITY".to_string(),
-            cfg.pipeline_hold_priority.clone(),
-        );
-    }
-    if cfg.opt_copy_batch {
-        env.insert("LARP_OPT_COPY_BATCH".to_string(), "1".to_string());
-    }
-    if !matches!(cfg.pipeline_blobs_memory_mb.as_str(), "" | "default") {
-        env.insert(
-            "LARP_PIPELINE_BLOBS_MEMORY_MB".to_string(),
-            cfg.pipeline_blobs_memory_mb.clone(),
-        );
-    }
-    env.insert(
-        "LARP_KEEP_DRAWN_PIPELINES".to_string(),
-        if cfg.keep_drawn_pipelines { "1" } else { "0" }.to_string(),
-    );
-    env.insert(
-        "LARP_AUDIO_LOCK".to_string(),
-        if cfg.audio_lock { "1" } else { "0" }.to_string(),
-    );
-    if !matches!(cfg.perf_overlay.as_str(), "" | "f10" | "default") {
-        env.insert("LARP_PERF_OVERLAY".to_string(), cfg.perf_overlay.clone());
+    if is_nv && cfg.fg_launcher_override && cfg.mfg_unlocker {
+        env.insert("LARP_MFG_UNLOCKER".to_string(), "1".to_string());
     }
 
     if preload {
         env.insert("LARP_PRELOAD".to_string(), "1".to_string());
         env.insert("LARP_PRELOAD_FLUSH_S".to_string(), "120".to_string());
+        let eff_threads = normalize_preload_threads(&cfg.preload_threads);
+        if !matches!(eff_threads.as_str(), "" | "auto" | "default") {
+            env.insert("LARP_PRELOAD_THREADS".to_string(), eff_threads);
+        }
     }
 
     for (k, v) in &cfg.extra_env {
-        let kt = k.trim();
+        let tk = k.trim();
         let vt = v.trim();
-        if starts_with_ascii_ci(kt, "LARP_") && !vt.is_empty() {
-            env.insert(kt.to_string(), vt.to_string());
+        if starts_with_ascii_ci(tk, "LARP_") && !vt.is_empty() {
+            env.insert(tk.to_string(), vt.to_string());
         }
     }
 

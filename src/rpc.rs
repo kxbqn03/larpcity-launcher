@@ -844,7 +844,9 @@ impl AppCore {
                 let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
                 if settings_ini.exists() {
                     let mut updates = BTreeMap::new();
+                    updates.insert("language".to_string(), updated_cfg.language.clone());
                     updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
+                    updates.insert("frame_rate".to_string(), updated_cfg.frame_rate.clone());
                     updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
                     if !matches!(updated_cfg.upscaler_scale.as_str(), "" | "f10") {
                         updates.insert("upscaler_mode".to_string(), updated_cfg.upscaler_scale.clone());
@@ -873,15 +875,34 @@ impl AppCore {
                     let mut vm = self.version_mgr.lock().unwrap();
                     vm.set_channel(info.channel);
                 }
-                {
+                let updated_cfg = {
                     let mut cfg = self.cfg.lock().unwrap();
                     apply_universal_auto_preset(&mut cfg, &gpu, vram_mb, "cool_60");
+                    cfg.frame_rate = "60".to_string();
+                    cfg.fg_launcher_override = false;
+                    cfg.no_tearing = false;
+                    cfg.keep_drawn_pipelines = false;
+                    cfg.keep_world_load = false;
+                    cfg.opt_copy_batch = false;
+                    cfg.d3d12_dred = false;
                     save_unified(&self.larp_root, &cfg)?;
+                    cfg.clone()
+                };
+                let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
+                if settings_ini.exists() {
+                    let mut updates = BTreeMap::new();
+                    updates.insert("frame_rate".to_string(), "60".to_string());
+                    updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
+                    updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
+                    updates.insert("upscaler_mode".to_string(), "quality".to_string());
+                    updates.insert("frame_generation".to_string(), "off".to_string());
+                    updates.insert("texture_detail".to_string(), "default".to_string());
+                    let _ = sync_concrete_keys_to_settings_ini(&settings_ini, &updates);
                 }
                 Ok(json!({
                     "ok": true,
                     "state": self.build_web_app_state(),
-                    "msg": format!("已按 {} 自动匹配最优配置", info.tier_label)
+                    "msg": format!("已按 {} 恢复官方纯净配置并解除 F10 锁定", info.tier_label)
                 }))
             }
 

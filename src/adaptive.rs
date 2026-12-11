@@ -1005,28 +1005,22 @@ pub fn populate_run_environment(
         "LARP_FSR_PATH".into(),
         bin_dir.join("fsr").to_string_lossy().into_owned(),
     );
-    let fr = match cfg.frame_rate.as_str() {
-        "30" | "40" | "60" => cfg.frame_rate.as_str(),
-        _ => "60",
-    };
-    env.insert("LARP_FRAME_RATE".into(), fr.into());
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir() {
+        env.insert(
+            "LARP_DITTOSR_PATH".into(),
+            dittosr_dir.to_string_lossy().into_owned(),
+        );
+    }
     env.insert("LARP_DS_TRIGGERS".into(), "1".into());
     env.insert("LARP_PROMPTS".into(), "auto".into());
     env.insert("LARP_TRAINER".into(), "1".into());
 
-    env.insert("LARP_LANGUAGE".into(), cfg.language.clone());
-    let eff_mode = if cfg.display_mode == "fullscreen_1k" {
-        "borderless"
-    } else {
-        cfg.display_mode.as_str()
-    };
-    let eff_res = if cfg.display_mode == "fullscreen_1k" {
-        "1920x1080"
-    } else {
-        cfg.resolution.as_str()
+    let eff_mode = match cfg.display_mode.as_str() {
+        "fullscreen_1k" | "borderless" => "borderless",
+        other => other,
     };
     env.insert("LARP_DISPLAY_MODE".into(), eff_mode.into());
-    env.insert("LARP_RESOLUTION".into(), eff_res.into());
     if cfg.skip_intro {
         env.insert("LARP_SKIP_INTRO".into(), "1".into());
     }
@@ -1037,143 +1031,17 @@ pub fn populate_run_environment(
         }
     }
 
-    if !matches!(cfg.upscaler.as_str(), "" | "f10" | "default") {
-        env.insert("LARP_UPSCALER".into(), cfg.upscaler.clone());
-    }
-    if !matches!(
-        cfg.upscaler_scale.as_str(),
-        "" | "f10" | "default" | "native"
-    ) {
-        env.insert("LARP_UPSCALER_SCALE".into(), cfg.upscaler_scale.clone());
-    }
-    if !matches!(cfg.sharpening.as_str(), "" | "default") {
-        env.insert("LARP_SHARPENING".into(), cfg.sharpening.clone());
-    }
-    if cfg.fg_launcher_override {
-        if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
-            env.insert("LARP_FRAME_GENERATION".into(), cfg.frame_generation.clone());
-        }
-        if !matches!(cfg.frame_generation.as_str(), "off")
-            && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
-        {
-            env.insert("LARP_FRAME_GENERATOR".into(), cfg.frame_generator.clone());
-        }
-    }
-    let dittosr_dir = bin_dir.join("dittosr");
-    if dittosr_dir.is_dir()
-        && (cfg.upscaler.eq_ignore_ascii_case("dittosr")
-            || (cfg.fg_launcher_override && cfg.frame_generator.eq_ignore_ascii_case("ditto")))
-    {
-        env.insert(
-            "LARP_DITTOSR_PATH".into(),
-            dittosr_dir.to_string_lossy().into_owned(),
-        );
-    }
-
-    if is_nv {
-        if cfg.fg_launcher_override {
-            if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
-                env.insert("LARP_FG_BACKEND".into(), cfg.fg_backend.clone());
-            }
-            if cfg.mfg_unlocker {
-                env.insert("LARP_MFG_UNLOCKER".into(), "1".into());
-            }
-        }
-        if !matches!(cfg.reflex.as_str(), "" | "f10" | "default") {
-            env.insert("LARP_REFLEX".into(), cfg.reflex.clone());
-        }
-        if !matches!(cfg.texture_detail.as_str(), "" | "f10" | "default") {
-            env.insert("LARP_TEXTURE_DETAIL".into(), cfg.texture_detail.clone());
-        }
-        if !matches!(cfg.nvidia_shadow_replace.as_str(), "" | "auto") {
-            env.insert(
-                "LARP_NVIDIA_SHADOW_REPLACE".into(),
-                cfg.nvidia_shadow_replace.clone(),
-            );
-        }
-        if cfg.d3d12_dred {
-            env.insert("LARP_D3D12_DRED".into(), "1".into());
-        }
-        if cfg.byte_views_off {
-            env.insert("LARP_BYTE_VIEWS".into(), "0".into());
-        }
-        if cfg.agility_off {
-            env.insert("LARP_AGILITY".into(), "0".into());
-        }
-    } else {
-        if !matches!(cfg.fsr_version.as_str(), "" | "auto" | "default") {
-            env.insert("LARP_FSR_VERSION".into(), cfg.fsr_version.clone());
-        }
-        if !matches!(cfg.fsr_fg_version.as_str(), "" | "auto" | "default") {
-            env.insert("LARP_FSR_FG_VERSION".into(), cfg.fsr_fg_version.clone());
-        }
-        if !matches!(cfg.antilag2.as_str(), "" | "default") {
-            env.insert("LARP_ANTILAG2".into(), cfg.antilag2.clone());
-        }
-        if cfg.no_tearing {
-            env.insert("LARP_NO_TEARING".into(), "1".into());
-        }
-        if cfg.even_pacing {
-            env.insert("LARP_EVEN_PACING".into(), "1".into());
-        }
-        if cfg.keep_world_load {
-            env.insert("LARP_KEEP_WORLD_LOAD".into(), "1".into());
-        }
-        if cfg.quad_prewarm {
-            env.insert("LARP_QUAD_PREWARM".into(), "1".into());
-        }
-        if cfg.amd_no_live_quads == "short3" {
-            env.insert(
-                "LARP_NO_LIVE_QUADS".into(),
-                "43fc2af1f70920f1,59b1ba494f18c894,c10e7d95d8266d2a".into(),
-            );
-        } else if cfg.amd_no_live_quads == "off" {
-            env.insert("LARP_NO_LIVE_QUADS".into(), "0".into());
-        }
-    }
-
-    if !matches!(cfg.kept_mips_mb.as_str(), "" | "default") {
-        env.insert("LARP_KEPT_MIPS_MB".into(), cfg.kept_mips_mb.clone());
-    }
-    env.insert("LARP_PIPELINE_WAIT_MS".into(), cfg.pipeline_wait_ms.clone());
-    env.insert(
-        "LARP_DSTORAGE_STAGING_MB".into(),
-        cfg.dstorage_staging_mb.clone(),
-    );
-    let eff_threads = config::normalize_preload_threads(&cfg.preload_threads);
-    if !matches!(eff_threads.as_str(), "" | "auto" | "default") {
-        env.insert("LARP_PRELOAD_THREADS".into(), eff_threads);
-    }
-    if matches!(cfg.pipeline_hold_priority.as_str(), "below" | "normal") {
-        env.insert(
-            "LARP_PIPELINE_HOLD_PRIORITY".into(),
-            cfg.pipeline_hold_priority.clone(),
-        );
-    }
-    if cfg.opt_copy_batch {
-        env.insert("LARP_OPT_COPY_BATCH".into(), "1".into());
-    }
-    if !matches!(cfg.pipeline_blobs_memory_mb.as_str(), "" | "default") {
-        env.insert(
-            "LARP_PIPELINE_BLOBS_MEMORY_MB".into(),
-            cfg.pipeline_blobs_memory_mb.clone(),
-        );
-    }
-    env.insert(
-        "LARP_KEEP_DRAWN_PIPELINES".into(),
-        if cfg.keep_drawn_pipelines { "1" } else { "0" }.into(),
-    );
-    env.insert(
-        "LARP_AUDIO_LOCK".into(),
-        if cfg.audio_lock { "1" } else { "0" }.into(),
-    );
-    if !matches!(cfg.perf_overlay.as_str(), "" | "f10" | "default") {
-        env.insert("LARP_PERF_OVERLAY".into(), cfg.perf_overlay.clone());
+    if is_nv && cfg.fg_launcher_override && cfg.mfg_unlocker {
+        env.insert("LARP_MFG_UNLOCKER".into(), "1".into());
     }
 
     if preload {
         env.insert("LARP_PRELOAD".into(), "1".into());
         env.insert("LARP_PRELOAD_FLUSH_S".into(), "120".into());
+        let eff_threads = config::normalize_preload_threads(&cfg.preload_threads);
+        if !matches!(eff_threads.as_str(), "" | "auto" | "default") {
+            env.insert("LARP_PRELOAD_THREADS".into(), eff_threads);
+        }
     }
 
     for (k, v) in &cfg.extra_env {
@@ -1272,12 +1140,17 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
     let controls_path = data_dir.join("controls.ini");
     let game_dir = Path::new(r"C:\Game");
 
-    let build_case = |profile: &str, preset: &str, multiplayer: bool, preload: bool, fg_override: bool| {
+    let build_case = |profile: &str, preset: &str, multiplayer: bool, preload: bool, fg_override: bool, weather: bool| {
         let mut c = LauncherConfig::default();
         config::apply_hardware_profile_preset(&mut c, profile, preset);
         c.display_mode = "fullscreen_1k".to_string();
         c.multiplayer_enabled = multiplayer;
         c.fg_launcher_override = fg_override;
+        c.mfg_unlocker = fg_override && profile == "nvidia_rtx4060";
+        if weather {
+            c.extra_env
+                .insert("LARP_WEATHER_FIX".to_string(), "1".to_string());
+        }
         populate_run_environment(
             &c,
             game_dir,
@@ -1289,31 +1162,52 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
         )
     };
 
-    let amd_sp = build_case("amd_rx6750gre", "cool_60", false, false, true);
-    let amd_mp = build_case("amd_rx6750gre", "cool_60", true, false, true);
-    let no_override = build_case("amd_rx6750gre", "cool_60", false, false, false);
-    let nv_sp = build_case("nvidia_rtx4060", "cool_60", false, false, true);
-    let nv_mp = build_case("nvidia_rtx4060", "cool_60", true, false, true);
-    let preload = build_case("nvidia_rtx4060", "cool_60", true, true, true);
+    let amd_sp = build_case("amd_rx6750gre", "cool_60", false, false, false, true);
+    let amd_mp = build_case("amd_rx6750gre", "cool_60", true, false, true, false);
+    let nv_sp = build_case("nvidia_rtx4060", "cool_60", false, false, true, false);
+    let nv_mp = build_case("nvidia_rtx4060", "cool_60", true, false, false, false);
+    let preload = build_case("nvidia_rtx4060", "cool_60", true, true, false, false);
 
     let expected_controls = controls_path.to_string_lossy().into_owned();
+    let no_f10_lock_or_legacy = |env: &BTreeMap<String, String>, check_threads: bool| {
+        let forbidden = [
+            "LARP_FRAME_RATE",
+            "LARP_RESOLUTION",
+            "LARP_UPSCALER",
+            "LARP_UPSCALER_SCALE",
+            "LARP_SHARPENING",
+            "LARP_LANGUAGE",
+            "LARP_FRAME_GENERATOR",
+            "LARP_FRAME_GENERATION",
+            "LARP_NO_TEARING",
+            "LARP_KEEP_DRAWN_PIPELINES",
+            "LARP_KEEP_WORLD_LOAD",
+            "LARP_OPT_COPY_BATCH",
+            "LARP_D3D12_DRED",
+            "LARP_KEPT_MIPS_MB",
+        ];
+        forbidden.iter().all(|k| !env.contains_key(*k))
+            && (!check_threads || !env.contains_key("LARP_PRELOAD_THREADS"))
+    };
 
     amd_sp.get("LARP_NO_MODS").map(String::as_str) == Some("1")
         && !amd_mp.contains_key("LARP_NO_MODS")
-        && amd_sp.get("LARP_NO_TEARING").map(String::as_str) == Some("1")
-        && amd_sp.get("LARP_FRAME_GENERATOR").map(String::as_str) == Some("mvfg")
-        && amd_sp.get("LARP_FRAME_GENERATION").map(String::as_str) == Some("2x")
-        && !no_override.contains_key("LARP_FRAME_GENERATOR")
-        && !no_override.contains_key("LARP_FRAME_GENERATION")
-        && !amd_sp.contains_key("LARP_D3D12_DRED")
+        && no_f10_lock_or_legacy(&amd_sp, true)
+        && no_f10_lock_or_legacy(&amd_mp, true)
+        && no_f10_lock_or_legacy(&nv_sp, true)
+        && no_f10_lock_or_legacy(&nv_mp, true)
+        && no_f10_lock_or_legacy(&preload, false)
         && amd_sp.get("LARP_DISPLAY_MODE").map(String::as_str) == Some("borderless")
-        && amd_sp.get("LARP_RESOLUTION").map(String::as_str) == Some("1920x1080")
         && amd_sp.get("LARP_CONTROLS_INI").map(String::as_str) == Some(expected_controls.as_str())
+        && amd_sp.contains_key("LARP_CACHE_DIR")
+        && amd_sp.contains_key("LARP_DATA_DIR")
+        && amd_sp.contains_key("LARP_DLSS_PATH")
+        && amd_sp.contains_key("LARP_FSR_PATH")
+        && amd_sp.get("LARP_WEATHER_FIX").map(String::as_str) == Some("1")
         && nv_sp.get("LARP_NO_MODS").map(String::as_str) == Some("1")
+        && nv_sp.get("LARP_MFG_UNLOCKER").map(String::as_str) == Some("1")
         && !nv_mp.contains_key("LARP_NO_MODS")
-        && nv_sp.get("LARP_D3D12_DRED").map(String::as_str) == Some("1")
-        && nv_sp.get("LARP_FRAME_GENERATOR").map(String::as_str) == Some("dlss")
-        && !nv_sp.contains_key("LARP_NO_TEARING")
         && preload.get("LARP_PRELOAD").map(String::as_str) == Some("1")
+        && preload.contains_key("LARP_PRELOAD_THREADS")
         && preload.get("LARP_NO_MODS").map(String::as_str) == Some("1")
 }
