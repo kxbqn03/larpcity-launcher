@@ -443,7 +443,7 @@ impl AppCore {
         } else {
             format!("当前运行：{}", cur.version_tag)
         };
-        let upd_subline = format!("当前通道：{} · 着色器缓存自动保护 · 逐行 SHA-256 校验", chan_name);
+        let upd_subline = format!("当前通道：{} · 官方源 git.larpcity.xyz · 着色器缓存自动保护 · 逐行 SHA-256 校验", chan_name);
 
         let sixm_status_meta = if self.sixm_mgr.is_client_installed() {
             format!(

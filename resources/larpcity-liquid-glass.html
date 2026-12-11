@@ -1467,7 +1467,7 @@
                 </div>
                 <div>
                   <div class="card-title" style="font-size:17px;" id="updHeadline">LarpCity v1.3.1-amd-rc.3 可用</div>
-                  <div class="card-meta" id="updSubline">已自动匹配通道 · 着色器缓存保留检查 · 逐行 SHA-256 校验</div>
+                  <div class="card-meta" id="updSubline">官方源 git.larpcity.xyz · 已自动匹配通道 · 着色器缓存保留检查 · 逐行 SHA-256 校验</div>
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
@@ -1508,7 +1508,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.1</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.2</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -2633,7 +2633,7 @@
   }
   $("#btnUpdNotesDetail").onclick = () => {
     const title = $("#updNotesTitle").textContent || "版本更新说明";
-    openSimpleSheet(title, cachedReleaseCacheTxt, cachedReleaseNotesFull, "GitHub Release Notes");
+    openSimpleSheet(title, cachedReleaseCacheTxt, cachedReleaseNotesFull, "Release Notes · git.larpcity.xyz");
   };
   $("#selLarpRelease").onchange = async () => {
     const tag = $("#selLarpRelease").value;
@@ -2650,7 +2650,7 @@
     } catch {}
   };
   $("#btnCheckUpdNow").onclick = async () => {
-    if (!isDesktop) return toast("已向 GitHub Releases/Tags 检查最新更新");
+    if (!isDesktop) return toast("已向官方源 git.larpcity.xyz 检查最新更新");
     const btn = $("#btnCheckUpdNow");
     btn.disabled = true;
     toast("正在并发检查 LarpCity 与 SixM 最新版本...");
@@ -2718,7 +2718,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.1");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.2");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -3502,7 +3502,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.1";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.2";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

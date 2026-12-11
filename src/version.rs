@@ -19,7 +19,16 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use walkdir::WalkDir;
 use zip::ZipArchive;
 
-const RELEASES_URL: &str = "https://github.com/larpcity/larp/releases";
+const PRIMARY_RELEASES_API_URL: &str =
+    "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases?limit=30";
+const PRIMARY_RELEASE_BY_TAG_API_PREFIX: &str =
+    "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases/tags/";
+const PRIMARY_TAGS_API_URL: &str =
+    "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/tags?limit=60";
+const PRIMARY_RELEASES_URL: &str = "https://git.larpcity.xyz/larpcity/larp/releases";
+const PRIMARY_RELEASE_TAG_PREFIX: &str = "https://git.larpcity.xyz/larpcity/larp/releases/tag/";
+const PRIMARY_DOWNLOAD_PREFIX: &str = "https://git.larpcity.xyz/larpcity/larp/releases/download/";
+const GITHUB_RELEASES_URL: &str = "https://github.com/larpcity/larp/releases";
 pub(crate) const GITHUB_MIRRORS: [&str; 2] = ["https://ghfast.top/", "https://gh-proxy.com/"];
 const AUTO_PROXY_PORTS: [u16; 4] = [7890, 7897, 10809, 10808];
 
@@ -169,8 +178,8 @@ impl VersionManager {
         Self::resolve_proxy(setting).unwrap_or_else(|| "系统默认代理/直连".to_string())
     }
 
-    /// Fetches available releases for the configured channel using a 3-level fallback:
-    /// Releases API -> Releases HTML -> Tags API -> `/tags` HTML.
+    /// Fetches available releases for the configured channel prioritizing the official
+    /// `git.larpcity.xyz` Forgejo repository, falling back to `github.com/larpcity/larp`.
     pub fn fetch_releases(
         &self,
         include_prerelease: bool,
@@ -182,79 +191,112 @@ impl VersionManager {
         let mut any_source_ok = false;
         let mut last_err: Option<String> = None;
 
-        // Source 1: GitHub Releases API
+        // Source 1 (Primary): Forgejo Releases API
         match get_string_with_github_mirror(
-            "https://api.github.com/repos/larpcity/larp/releases?per_page=30",
+            PRIMARY_RELEASES_API_URL,
             proxy_setting,
             Duration::from_secs(12),
         ) {
             Ok(json_str) => {
-                if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&json_str) {
+                if self.collect_releases_from_api_json(
+                    &json_str,
+                    include_prerelease,
+                    &mut seen,
+                    &mut candidates,
+                ) {
                     any_source_ok = true;
-                    for item in items {
-                        if item.get("draft").and_then(Value::as_bool) == Some(true) {
-                            continue;
-                        }
-                        let tag = item
-                            .get("tag_name")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let name = item
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .unwrap_or(tag)
-                            .to_string();
-                        let pre = item.get("prerelease").and_then(Value::as_bool);
-                        let body = item
-                            .get("body")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
-                        let assets = parse_api_assets(&item);
-                        self.push_release_candidate(
-                            &mut seen,
-                            &mut candidates,
-                            include_prerelease,
-                            tag,
-                            pre,
-                            name,
-                            body,
-                            assets,
-                        );
-                    }
                 }
             }
             Err(e) => last_err = Some(e),
         }
 
-        // Source 2: GitHub Releases HTML
+        // Source 2 (Primary): Forgejo Releases HTML
         if candidates.is_empty() {
-            let re = Regex::new(r#"/larpcity/larp/releases/tag/([^"'<>\s?#]+)"#).unwrap();
-            match get_string_with_github_mirror(RELEASES_URL, proxy_setting, Duration::from_secs(12))
-            {
+            match get_string_with_github_mirror(
+                PRIMARY_RELEASES_URL,
+                proxy_setting,
+                Duration::from_secs(12),
+            ) {
                 Ok(html) => {
                     any_source_ok = true;
-                    for cap in re.captures_iter(&html) {
-                        if let Some(m) = cap.get(1) {
-                            let tag = m.as_str().to_string();
-                            self.push_release_candidate(
-                                &mut seen,
-                                &mut candidates,
-                                include_prerelease,
-                                &tag,
-                                None,
-                                tag.clone(),
-                                String::new(),
-                                Vec::new(),
-                            );
-                        }
+                    let re = Regex::new(r#"/larpcity/larp/releases/tag/([^"'<>\s?#]+)"#).unwrap();
+                    self.collect_releases_from_html_links(
+                        &html,
+                        &re,
+                        include_prerelease,
+                        &mut seen,
+                        &mut candidates,
+                    );
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        // Source 3 (Primary): Forgejo Tags API
+        if candidates.is_empty() {
+            match get_string_with_github_mirror(
+                PRIMARY_TAGS_API_URL,
+                proxy_setting,
+                Duration::from_secs(12),
+            ) {
+                Ok(tags_json) => {
+                    if self.collect_tags_from_api_json(
+                        &tags_json,
+                        include_prerelease,
+                        &mut seen,
+                        &mut candidates,
+                    ) {
+                        any_source_ok = true;
                     }
                 }
                 Err(e) => last_err = Some(e),
             }
         }
 
-        // Source 3: GitHub Tags API + HTML /tags fallback
+        // Source 4 (Fallback): GitHub Releases API
+        if candidates.is_empty() {
+            match get_string_with_github_mirror(
+                "https://api.github.com/repos/larpcity/larp/releases?per_page=30",
+                proxy_setting,
+                Duration::from_secs(12),
+            ) {
+                Ok(json_str) => {
+                    if self.collect_releases_from_api_json(
+                        &json_str,
+                        include_prerelease,
+                        &mut seen,
+                        &mut candidates,
+                    ) {
+                        any_source_ok = true;
+                    }
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        // Source 5 (Fallback): GitHub Releases HTML
+        if candidates.is_empty() {
+            match get_string_with_github_mirror(
+                GITHUB_RELEASES_URL,
+                proxy_setting,
+                Duration::from_secs(12),
+            ) {
+                Ok(html) => {
+                    any_source_ok = true;
+                    let re = Regex::new(r#"/larpcity/larp/releases/tag/([^"'<>\s?#]+)"#).unwrap();
+                    self.collect_releases_from_html_links(
+                        &html,
+                        &re,
+                        include_prerelease,
+                        &mut seen,
+                        &mut candidates,
+                    );
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        // Source 6 (Fallback): GitHub Tags API + HTML /tags
         if candidates.is_empty() {
             let mut tags_api_ok = false;
             match get_string_with_github_mirror(
@@ -263,33 +305,20 @@ impl VersionManager {
                 Duration::from_secs(12),
             ) {
                 Ok(tags_json) => {
-                    if let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&tags_json) {
+                    if self.collect_tags_from_api_json(
+                        &tags_json,
+                        include_prerelease,
+                        &mut seen,
+                        &mut candidates,
+                    ) {
                         any_source_ok = true;
                         tags_api_ok = true;
-                        for item in items {
-                            let name = item
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default();
-                            self.push_release_candidate(
-                                &mut seen,
-                                &mut candidates,
-                                include_prerelease,
-                                name,
-                                None,
-                                name.to_string(),
-                                String::new(),
-                                Vec::new(),
-                            );
-                        }
                     }
                 }
                 Err(e) => last_err = Some(e),
             }
 
             if !tags_api_ok || candidates.is_empty() {
-                let re = Regex::new(r#"/larpcity/larp/(?:releases/tag|tree)/([^"'<>\s?#]+)"#)
-                    .unwrap();
                 match get_string_with_github_mirror(
                     "https://github.com/larpcity/larp/tags",
                     proxy_setting,
@@ -297,21 +326,17 @@ impl VersionManager {
                 ) {
                     Ok(tags_html) => {
                         any_source_ok = true;
-                        for cap in re.captures_iter(&tags_html) {
-                            if let Some(m) = cap.get(1) {
-                                let tag = m.as_str().to_string();
-                                self.push_release_candidate(
-                                    &mut seen,
-                                    &mut candidates,
-                                    include_prerelease,
-                                    &tag,
-                                    None,
-                                    tag.clone(),
-                                    String::new(),
-                                    Vec::new(),
-                                );
-                            }
-                        }
+                        let re = Regex::new(
+                            r#"/larpcity/larp/(?:releases/tag|tree)/([^"'<>\s?#]+)"#,
+                        )
+                        .unwrap();
+                        self.collect_releases_from_html_links(
+                            &tags_html,
+                            &re,
+                            include_prerelease,
+                            &mut seen,
+                            &mut candidates,
+                        );
                     }
                     Err(e) => last_err = Some(e),
                 }
@@ -319,7 +344,8 @@ impl VersionManager {
         }
 
         if candidates.is_empty() && !any_source_ok {
-            return Err(last_err.unwrap_or_else(|| "无法连接 GitHub 获取版本列表".to_string()));
+            return Err(last_err
+                .unwrap_or_else(|| "无法连接官方仓库 (git.larpcity.xyz / GitHub) 获取版本列表".to_string()));
         }
 
         candidates.sort_by(|a, b| compare_version_tags(&b.tag, &a.tag));
@@ -334,7 +360,103 @@ impl VersionManager {
         Ok(candidates)
     }
 
-    /// Fetches release assets, notes, cache impact, and expected SHA-256 for `tag`.
+    fn collect_releases_from_api_json(
+        &self,
+        json_str: &str,
+        include_prerelease: bool,
+        seen: &mut HashSet<String>,
+        candidates: &mut Vec<ReleaseSummary>,
+    ) -> bool {
+        let Ok(Value::Array(items)) = serde_json::from_str::<Value>(json_str) else {
+            return false;
+        };
+        for item in items {
+            if item.get("draft").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let tag = item
+                .get("tag_name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(tag)
+                .to_string();
+            let pre = item.get("prerelease").and_then(Value::as_bool);
+            let body = item
+                .get("body")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let assets = parse_api_assets(&item);
+            self.push_release_candidate(
+                seen,
+                candidates,
+                include_prerelease,
+                tag,
+                pre,
+                name,
+                body,
+                assets,
+            );
+        }
+        true
+    }
+
+    fn collect_tags_from_api_json(
+        &self,
+        tags_json: &str,
+        include_prerelease: bool,
+        seen: &mut HashSet<String>,
+        candidates: &mut Vec<ReleaseSummary>,
+    ) -> bool {
+        let Ok(Value::Array(items)) = serde_json::from_str::<Value>(tags_json) else {
+            return false;
+        };
+        for item in items {
+            let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
+            self.push_release_candidate(
+                seen,
+                candidates,
+                include_prerelease,
+                name,
+                None,
+                name.to_string(),
+                String::new(),
+                Vec::new(),
+            );
+        }
+        true
+    }
+
+    fn collect_releases_from_html_links(
+        &self,
+        html: &str,
+        re: &Regex,
+        include_prerelease: bool,
+        seen: &mut HashSet<String>,
+        candidates: &mut Vec<ReleaseSummary>,
+    ) {
+        for cap in re.captures_iter(html) {
+            if let Some(m) = cap.get(1) {
+                let tag = m.as_str().to_string();
+                self.push_release_candidate(
+                    seen,
+                    candidates,
+                    include_prerelease,
+                    &tag,
+                    None,
+                    tag.clone(),
+                    String::new(),
+                    Vec::new(),
+                );
+            }
+        }
+    }
+
+    /// Fetches release assets, notes, cache impact, and expected SHA-256 for `tag`,
+    /// trying the official Forgejo repository first and falling back to GitHub.
     pub fn fetch_release_detail(
         &self,
         tag: &str,
@@ -350,10 +472,10 @@ impl VersionManager {
 
         let encoded_tag = encode_uri_component(tag);
 
-        // Try Release-by-tag API first
-        let api_url = format!("https://api.github.com/repos/larpcity/larp/releases/tags/{encoded_tag}");
+        // Step 1 (Primary): Forgejo Release-by-tag API
+        let forgejo_api_url = format!("{PRIMARY_RELEASE_BY_TAG_API_PREFIX}{encoded_tag}");
         if let Ok(api_json) =
-            get_string_with_github_mirror(&api_url, proxy_setting, Duration::from_secs(12))
+            get_string_with_github_mirror(&forgejo_api_url, proxy_setting, Duration::from_secs(12))
             && let Ok(root) = serde_json::from_str::<Value>(&api_json)
         {
             assets = parse_api_assets(&root);
@@ -362,7 +484,48 @@ impl VersionManager {
             }
         }
 
-        // Fallback to expanded_assets + tag HTML
+        // Step 2 (Primary): Forgejo Tag HTML fallback
+        if assets.is_empty() || clean_lines.is_empty() {
+            let forgejo_page_url = format!("{PRIMARY_RELEASE_TAG_PREFIX}{encoded_tag}");
+            if let Ok(page_html) = get_string_with_github_mirror(
+                &forgejo_page_url,
+                proxy_setting,
+                Duration::from_secs(15),
+            ) {
+                if assets.is_empty() {
+                    extract_download_assets_from_html(
+                        &page_html,
+                        tag,
+                        &encoded_tag,
+                        PRIMARY_DOWNLOAD_PREFIX,
+                        &mut assets,
+                    );
+                }
+                if clean_lines.is_empty() {
+                    clean_lines = extract_markdown_text_lines(&page_html);
+                }
+            }
+        }
+
+        // Step 3 (Fallback): GitHub Release-by-tag API + expanded_assets/tag HTML
+        if assets.is_empty() || clean_lines.is_empty() {
+            let gh_api_url =
+                format!("https://api.github.com/repos/larpcity/larp/releases/tags/{encoded_tag}");
+            if let Ok(api_json) =
+                get_string_with_github_mirror(&gh_api_url, proxy_setting, Duration::from_secs(12))
+                && let Ok(root) = serde_json::from_str::<Value>(&api_json)
+            {
+                if assets.is_empty() {
+                    assets = parse_api_assets(&root);
+                }
+                if clean_lines.is_empty()
+                    && let Some(body) = root.get("body").and_then(Value::as_str)
+                {
+                    clean_lines = normalize_lines(body);
+                }
+            }
+        }
+
         if assets.is_empty() || clean_lines.is_empty() {
             let exp_url = format!(
                 "https://github.com/larpcity/larp/releases/expanded_assets/{encoded_tag}"
@@ -384,29 +547,13 @@ impl VersionManager {
 
             if assets.is_empty() {
                 let exp_html = exp_res?;
-                let pat = format!(
-                    r#"/larpcity/larp/releases/download/{}/([^"'<>\s]+)"#,
-                    regex::escape(tag)
+                extract_download_assets_from_html(
+                    &exp_html,
+                    tag,
+                    &encoded_tag,
+                    "https://github.com/larpcity/larp/releases/download/",
+                    &mut assets,
                 );
-                if let Ok(re) = Regex::new(&pat) {
-                    let mut seen = HashSet::new();
-                    for cap in re.captures_iter(&exp_html) {
-                        if let Some(m) = cap.get(1) {
-                            let file_name = html_decode(m.as_str()).trim().to_string();
-                            if seen.insert(file_name.to_ascii_lowercase()) {
-                                let encoded_file = encode_uri_component(&file_name);
-                                let dl = format!(
-                                    "https://github.com/larpcity/larp/releases/download/{encoded_tag}/{encoded_file}"
-                                );
-                                assets.push(ReleaseAssetInfo {
-                                    name: file_name,
-                                    url: dl,
-                                    size: 0,
-                                });
-                            }
-                        }
-                    }
-                }
             }
 
             if clean_lines.is_empty()
@@ -1089,7 +1236,7 @@ fn parse_tag(tag: &str) -> (i32, i32, i32, i32, i32) {
     if tag.trim().is_empty() {
         return (0, 0, 0, 0, 0);
     }
-    let re = Regex::new(r"(?i)v?(\d+)\.(\d+)\.(\d+)(?:-amd(?:\.(\d+))?)?(?:-rc\.(\d+))?")
+    let re = Regex::new(r"(?i)v?(\d+)\.(\d+)\.(\d+)(?:-(?:amd|arc)(?:\.(\d+))?)?(?:-rc\.(\d+))?")
         .unwrap();
     let Some(cap) = re.captures(tag) else {
         return (0, 0, 0, 0, 0);
@@ -1163,9 +1310,7 @@ pub(crate) fn get_string_with_github_mirror(
         }
     }
 
-    let can_use_mirror = contains_ascii_ci(url, "/releases/download/")
-        || starts_with_ascii_ci(url, "https://raw.githubusercontent.com/");
-    if can_use_mirror {
+    if should_use_github_mirror(url) {
         for mirror in GITHUB_MIRRORS {
             let mirror_url = format!("{mirror}{url}");
             if let Ok(agent) = build_http_agent("direct", timeout) {
@@ -1784,4 +1929,101 @@ fn ends_with_ascii_ci(haystack: &str, suffix: &str) -> bool {
     let h = haystack.as_bytes();
     let s = suffix.as_bytes();
     h.len() >= s.len() && h[h.len() - s.len()..].eq_ignore_ascii_case(s)
+}
+
+fn should_use_github_mirror(url: &str) -> bool {
+    (starts_with_ascii_ci(url, "https://github.com/")
+        && contains_ascii_ci(url, "/releases/download/"))
+        || starts_with_ascii_ci(url, "https://raw.githubusercontent.com/")
+}
+
+fn extract_download_assets_from_html(
+    html: &str,
+    tag: &str,
+    encoded_tag: &str,
+    download_prefix: &str,
+    assets: &mut Vec<ReleaseAssetInfo>,
+) {
+    let pat = format!(
+        r#"/larpcity/larp/releases/download/{}/([^"'<>\s]+)"#,
+        regex::escape(tag)
+    );
+    let Ok(re) = Regex::new(&pat) else {
+        return;
+    };
+    let mut seen = HashSet::new();
+    for cap in re.captures_iter(html) {
+        if let Some(m) = cap.get(1) {
+            let file_name = html_decode(m.as_str()).trim().to_string();
+            if seen.insert(file_name.to_ascii_lowercase()) {
+                let encoded_file = encode_uri_component(&file_name);
+                let dl = format!("{download_prefix}{encoded_tag}/{encoded_file}");
+                assets.push(ReleaseAssetInfo {
+                    name: file_name,
+                    url: dl,
+                    size: 0,
+                });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_version_tags_orders_rc4_above_rc3_for_all_channels() {
+        assert_eq!(
+            compare_version_tags("v1.3.1-amd-rc.4", "v1.3.1-amd-rc.3"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_tags("v1.3.1-arc-rc.4", "v1.3.1-arc-rc.3"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_tags("v1.3.1-rc.4", "v1.3.1-rc.3"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            compare_version_tags("v1.3.1", "v1.3.1-rc.4"),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn extract_sha256_matches_forgejo_sha256sums_format() {
+        let sums = "\
+5453B8E75DF84B4E25277DEA33FD084BF4BB545E7C658F2EDBDEF4AE75C962CF  larp-v1.3.1-amd-rc.4-windows-amd-FULL.zip
+05931C2D04E75AA10ED5EFC415105B8BA940924842F8DEE44F32176C858BDDA4  larp-v1.3.1-amd-rc.4-windows-amd-UPDATE.zip
+D648B88DFF2D9A256729E9F67BC9484F4E87877487EDE52251FF145EEAB6931A  larp.exe (inside both zips)
+";
+        assert_eq!(
+            VersionManager::try_extract_sha256_for_file(
+                sums,
+                "larp-v1.3.1-amd-rc.4-windows-amd-UPDATE.zip"
+            )
+            .as_deref(),
+            Some("05931C2D04E75AA10ED5EFC415105B8BA940924842F8DEE44F32176C858BDDA4")
+        );
+        assert_eq!(
+            VersionManager::try_extract_sha256_for_file(
+                sums,
+                "larp-v1.3.1-amd-rc.4-windows-amd-FULL.zip"
+            )
+            .as_deref(),
+            Some("5453B8E75DF84B4E25277DEA33FD084BF4BB545E7C658F2EDBDEF4AE75C962CF")
+        );
+    }
+
+    #[test]
+    fn github_mirror_disabled_for_git_larpcity_xyz() {
+        assert!(!should_use_github_mirror(
+            "https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1-amd-rc.4/SHA256SUMS.txt"
+        ));
+        assert!(should_use_github_mirror(
+            "https://github.com/larpcity/larp/releases/download/v1.3.1-amd-rc.3/SHA256SUMS.txt"
+        ));
+    }
 }
