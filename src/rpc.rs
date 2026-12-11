@@ -83,6 +83,7 @@ pub struct AppCore {
     pub sixm_mgr: SixMManager,
     pub sixm_bridge: Arc<SixMLocalBridge>,
     pub sixm_tunnel: Arc<SixMPublicTunnel>,
+    pub easytier: Arc<crate::easytier::EasyTierManager>,
     pub translator: Mutex<ConfigTranslator>,
     pub controls: Mutex<ControlsIniManager>,
     pub hardware: Arc<HardwareMonitor>,
@@ -182,6 +183,7 @@ impl AppCore {
             sixm_mgr,
             sixm_bridge: Arc::new(SixMLocalBridge::new(&larp_root)),
             sixm_tunnel: Arc::new(SixMPublicTunnel::new(&larp_root)),
+            easytier: Arc::new(crate::easytier::EasyTierManager::new(&larp_root)),
             translator: Mutex::new(ConfigTranslator::new(&larp_root)),
             controls: Mutex::new(ControlsIniManager::new(&larp_root)),
             hardware: Arc::new(HardwareMonitor::new()),
@@ -1303,6 +1305,9 @@ impl AppCore {
 
             "mp.join" => {
                 let target = get_str("target", "");
+                if crate::easytier::is_invite(&target) {
+                    return self.execute_command("et.join", &json!({ "invite": target }));
+                }
                 let written = self.sixm_mgr.write_pending_join(&target)?;
                 if let Some((addr, fp)) = parse_join_cmd_for_favorite(&written) {
                     self.sixm_bridge.save_favorite(SixmFavoriteServer {
@@ -1710,6 +1715,65 @@ impl AppCore {
                 h.send_cmd(&cmd_txt)?;
                 (self.emit)("serverConsole", json!(format!("> {cmd_txt}")));
                 Ok(json!({ "ok": true }))
+            }
+
+            "et.status" => Ok(json!({
+                "ok": true,
+                "status": self.easytier.status(),
+                "lastJoinInvite": self.easytier.last_join_invite()
+            })),
+
+            "et.host" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let regenerate = get_bool("regenerate", false);
+                let st = self.easytier.start_host(Some(&proxy), Some(&self.emit), regenerate)?;
+                let srv_running = self
+                    .server_handle
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|h| h.is_running());
+                let _ = set_clipboard_text(&build_et_invite_text(&st.invite));
+                crate::logger::log_info("EasyTier host network started");
+                Ok(json!({
+                    "ok": true,
+                    "status": st,
+                    "msg": if srv_running {
+                        "低延迟组网已开启，邀请码已复制，发给好友粘贴即可加入".to_string()
+                    } else {
+                        "低延迟组网已开启，邀请码已复制；别忘了点「一键开房」启动私服".to_string()
+                    }
+                }))
+            }
+
+            "et.join" => {
+                let invite = get_str("invite", "");
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let st = self.easytier.start_join(&invite, Some(&proxy), Some(&self.emit))?;
+                let target = format!("connect {}", st.join_addr);
+                let written = self.sixm_mgr.write_pending_join(&target)?;
+                crate::logger::log_info(&format!("EasyTier joined network, pending join={written}"));
+                Ok(json!({
+                    "ok": true,
+                    "status": st,
+                    "joinAddr": st.join_addr,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已加入低延迟组网，启动游戏后自动连接房主（{}）", st.join_addr)
+                }))
+            }
+
+            "et.stop" => {
+                self.easytier.stop();
+                Ok(json!({ "ok": true, "status": self.easytier.status(), "msg": "已关闭低延迟组网" }))
+            }
+
+            "et.copyInvite" => {
+                let invite = self.easytier.status().invite;
+                if invite.is_empty() {
+                    return Ok(json!({ "ok": false, "msg": "请先点「开启组网」生成邀请码" }));
+                }
+                set_clipboard_text(&build_et_invite_text(&invite))?;
+                Ok(json!({ "ok": true, "invite": invite, "msg": "邀请码已复制，发给好友即可" }))
             }
 
             "mp.getHostPlayers" => {
@@ -2827,6 +2891,12 @@ fn count_hero_slides(larp_root: &Path) -> usize {
 
 fn fmt_bool(b: bool) -> &'static str {
     if b { "True" } else { "False" }
+}
+
+fn build_et_invite_text(invite: &str) -> String {
+    format!(
+        "【LarpCity 低延迟联机邀请】\r\n邀请码：{invite}\r\n用法：打开 LarpCity 启动器 → 联机 → 把邀请码粘贴到顶部输入框 → 点「进入房间」，再启动游戏即可自动连接（免费 P2P 直连，无需管理员权限）。"
+    )
 }
 
 pub fn set_clipboard_text(text: &str) -> Result<(), String> {

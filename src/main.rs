@@ -5,6 +5,7 @@ mod adaptive;
 mod bridge;
 mod config;
 mod controls;
+mod easytier;
 mod fg_addons;
 mod game_runner;
 mod hardware;
@@ -312,6 +313,10 @@ fn main() {
             std::process::exit(0);
         });
         core_ref.sixm_tunnel.stop_playit();
+        // 游戏仍在运行时保留 EasyTier 组网，避免关闭启动器导致联机断开（下次启动会自动回收）。
+        if !game_runner::is_larp_running() {
+            core_ref.easytier.stop();
+        }
         if let Ok(mut srv) = core_ref.server_handle.try_lock() {
             if let Some(h) = srv.take() {
                 let _ = h.stop();

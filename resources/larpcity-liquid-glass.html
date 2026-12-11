@@ -1334,7 +1334,7 @@
         <div class="subview-wrap">
           <div class="lg-card card-pad" style="padding:12px 16px;display:flex;align-items:center;gap:10px;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--ink-muted);flex-shrink:0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input id="inpRoomJoin" aria-label="粘贴房号或 IP 端口" class="glass-input" style="flex:1;background:transparent;border:none;height:34px;padding:0;" placeholder="粘贴房号、IP:端口 或 connect / join 指令直接加入..." />
+            <input id="inpRoomJoin" aria-label="粘贴房号或 IP 端口" class="glass-input" style="flex:1;background:transparent;border:none;height:34px;padding:0;" placeholder="粘贴房号、IP:端口、LCET1 低延迟邀请码 或 connect / join 指令直接加入..." />
             <button id="btnPasteRoom" class="quiet-btn">粘贴</button>
             <button id="btnJoinDirect" class="cta-pearl sm">进入房间</button>
           </div>
@@ -1387,6 +1387,22 @@
                       </span>
                       <span id="playitSwitchBadge" style="font-size:10.5px;color:var(--ink-muted);flex-shrink:0;">已关闭</span>
                     </label>
+                  </div>
+                  <div id="etWell" class="lg-well" style="padding:9px 11px;display:flex;flex-direction:column;gap:6px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                      <div style="min-width:0;">
+                        <div style="font-size:12px;font-weight:600;color:var(--ink-strong);">低延迟组网 · EasyTier（免费 P2P，国内好友推荐）</div>
+                        <div id="etStatusText" style="font-size:10.5px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未开启 · 可与 Playit 同时使用 · 好友无需管理员权限</div>
+                      </div>
+                      <span class="status-dot" id="etDot" style="background:var(--ink-muted);box-shadow:none;flex-shrink:0;"></span>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                      <code id="etInviteCode" style="flex:1;min-width:0;font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">开启后生成邀请码，好友粘贴到顶部输入框即可加入</code>
+                      <button id="btnEtToggle" class="quiet-btn" style="height:26px;padding:0 10px;font-size:11px;flex-shrink:0;">开启组网</button>
+                      <button id="btnEtCopy" class="quiet-btn" style="height:26px;padding:0 9px;font-size:11px;flex-shrink:0;">复制邀请</button>
+                      <button id="btnEtRegen" class="quiet-btn" title="生成新的网络与邀请码（旧邀请码失效）" style="height:26px;padding:0 9px;font-size:11px;flex-shrink:0;">重置</button>
+                    </div>
+                    <div id="etFriends" style="display:none;flex-wrap:wrap;gap:6px;"></div>
                   </div>
                   <div id="hostResultWell" class="lg-well" style="padding:9px 11px;display:flex;flex-direction:column;gap:6px;">
                     <div id="hostNetWarn" style="font-size:11px;line-height:1.4;color:#FFD60A;">
@@ -1528,7 +1544,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.10</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.6.0</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -2364,11 +2380,109 @@
   $("#btnJoinDirect").onclick = async () => {
     const val = $("#inpRoomJoin").value.trim() || (cachedRooms[0]?.addr || "");
     if (isDesktop) {
-      const res = await hostCall("mp.join", { target: val });
-      if (res?.state) hydrateAppState(res.state);
-      toast(res?.msg || "已准备进入房间");
+      const isEt = /LCET1-[a-z0-9]{6,}-[A-Za-z0-9]{6,}/.test(val);
+      const btn = $("#btnJoinDirect");
+      btn.disabled = true;
+      if (isEt) toast("正在加入低延迟组网（首次需下载组件约 32MB）...");
+      try {
+        const res = await hostCall("mp.join", { target: val });
+        if (res?.state) hydrateAppState(res.state);
+        if (res?.status) renderEt(res.status);
+        toast(res?.msg || "已准备进入房间");
+      } catch (e) {
+        toast(`加入失败：${e.message || e}`);
+      } finally {
+        btn.disabled = false;
+      }
     } else toast(`正在进入：${val}`);
   };
+  function renderEt(st) {
+    if (!st) return;
+    const dot = $("#etDot"), txt = $("#etStatusText"), code = $("#etInviteCode");
+    const tgl = $("#btnEtToggle"), friends = $("#etFriends");
+    const running = !!st.running;
+    const linked = (st.friends || []).length > 0;
+    dot.style.background = running ? (linked ? "#30D158" : "#FFD60A") : "var(--ink-muted)";
+    dot.style.boxShadow = running ? `0 0 10px ${linked ? "#30D158" : "#FFD60A"}` : "none";
+    if (running) {
+      const modeTag = st.mode === "join" ? "好友模式" : "房主模式";
+      txt.textContent = `${modeTag} · ${st.summary || "运行中"}`;
+    } else {
+      txt.textContent = st.installed ? "未开启 · 可与 Playit 同时使用 · 好友无需管理员权限" : "未开启 · 首次开启自动下载组件（约 32MB）";
+    }
+    if (st.mode === "join" && running) {
+      code.textContent = `游戏内自动直连 ${st.joinAddr || "127.0.0.1:30121"}`;
+    } else {
+      code.textContent = st.invite || "开启后生成邀请码，好友粘贴到顶部输入框即可加入";
+    }
+    tgl.textContent = running ? (st.mode === "join" ? "断开组网" : "关闭组网") : "开启组网";
+    friends.innerHTML = "";
+    const list = st.friends || [];
+    friends.style.display = running && list.length ? "flex" : "none";
+    list.forEach((p) => {
+      const chip = document.createElement("span");
+      const lat = typeof p.latMs === "number" ? `${Math.round(p.latMs)}ms` : "--";
+      const col = !p.isP2p ? "#FFD60A" : ((p.latMs || 0) > 120 ? "#FFD60A" : "#30D158");
+      chip.style.cssText = "display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:10.5px;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.14);color:var(--ink-strong);";
+      const who = p.hostname === "LarpCity-Host" ? "房主" : (p.hostname || p.ipv4);
+      chip.innerHTML = `<span></span><span style="color:${col};font-weight:600;"></span>`;
+      chip.children[0].textContent = `${who} · ${p.isP2p ? "P2P直连" : "节点中转"}`;
+      chip.children[1].textContent = lat;
+      friends.appendChild(chip);
+    });
+  }
+  async function refreshEt() {
+    if (!isDesktop) return;
+    try {
+      const res = await hostCall("et.status");
+      if (res?.status) renderEt(res.status);
+      return res?.status;
+    } catch { return null; }
+  }
+  $("#btnEtToggle").onclick = async () => {
+    if (!isDesktop) return toast("桌面版可一键开启 EasyTier 低延迟组网");
+    const btn = $("#btnEtToggle");
+    btn.disabled = true;
+    try {
+      const cur = await refreshEt();
+      if (cur?.running) {
+        const res = await hostCall("et.stop");
+        renderEt(res?.status);
+        toast(res?.msg || "已关闭低延迟组网");
+      } else {
+        toast("正在开启低延迟组网（首次需下载组件约 32MB）...");
+        const res = await hostCall("et.host", {});
+        renderEt(res?.status);
+        toast(res?.msg || "低延迟组网已开启");
+      }
+    } catch (e) {
+      toast(`组网操作失败：${e.message || e}`);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("#btnEtCopy").onclick = async () => {
+    if (!isDesktop) return toast("已复制 LCET1 邀请码");
+    try { toast((await hostCall("et.copyInvite"))?.msg || "邀请码已复制"); }
+    catch (e) { toast(`复制失败：${e.message || e}`); }
+  };
+  $("#btnEtRegen").onclick = async () => {
+    if (!isDesktop) return;
+    if (!confirm("生成全新的组网与邀请码？旧邀请码将失效，好友需要用新邀请码重新加入。")) return;
+    const btn = $("#btnEtRegen");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("et.host", { regenerate: true });
+      renderEt(res?.status);
+      toast("已生成新邀请码并复制");
+    } catch (e) { toast(`重置失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  setInterval(() => {
+    if (!isDesktop) return;
+    if ($("#view-multiplayer")?.classList.contains("active")) refreshEt();
+  }, 3000);
+  setTimeout(refreshEt, 1200);
   $("#btnRefreshRooms").onclick = async () => {
     if (!isDesktop) return toast("已刷新免 VPN 融合房间列表");
     const btn = $("#btnRefreshRooms");
@@ -3871,7 +3985,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.10";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.6.0";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;
