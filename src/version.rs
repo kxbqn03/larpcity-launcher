@@ -52,6 +52,16 @@ const PROTECTED_TOP_DIRS: &[&str] = &[
     "assets",
     ".git",
     "rust-launcher",
+    "pack",
+    "amd-sdk",
+    "nvidia-sdk",
+    "scripts",
+    "target",
+    "x64",
+    "content",
+    "common",
+    "update",
+    "docs",
 ];
 
 const PROTECTED_TOP_FILES: &[&str] = &[
@@ -71,6 +81,9 @@ const PROTECTED_TOP_FILES: &[&str] = &[
     "RTX4060-Launcher.exe",
     "1-Fix-NVIDIA-ShaderHeap-1024MB-Admin.cmd",
     "README-RTX4060.txt",
+    "game_scarlett_master.exe",
+    "larpcity-launcher.log",
+    "larpcity-launcher.log.old",
 ];
 
 const PROTECTED_BIN_FILES: &[&str] = &["launch-rx6750gre.ps1", "launch-rtx4060.ps1"];
@@ -780,11 +793,18 @@ impl VersionManager {
         }
 
         let folder = sanitize_tag_folder_name(&version_tag);
+        if !is_safe_single_component(&folder) {
+            return Err(format!("无效快照目录名称: {folder}"));
+        }
         let dest_dir = self.versions_dir.join(&folder);
+        if dest_dir.exists() {
+            clear_readonly_recursive(&dest_dir);
+            let _ = fs::remove_dir_all(&dest_dir);
+        }
         fs::create_dir_all(&dest_dir)
             .map_err(|e| format!("创建快照目录失败 ({}): {e}", dest_dir.display()))?;
 
-        copy_runtime_tree(&self.larp_root, &dest_dir)?;
+        copy_larp_snapshot_only(&self.larp_root, &dest_dir)?;
 
         let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let meta = format!(
@@ -1496,6 +1516,9 @@ fn copy_runtime_tree(src_root: &Path, dst_root: &Path) -> Result<(), String> {
                         }
                         copy_file_overwrite(&bpath, &dst_bin.join(&bname))?;
                     } else if bpath.is_dir() {
+                        if bname.eq_ignore_ascii_case("mods") {
+                            continue;
+                        }
                         let dst_sub = dst_bin.join(&bname);
                         if is_clean_sync_bin_subdir(&bname) && dst_sub.exists() {
                             clear_readonly_recursive(&dst_sub);
@@ -1510,6 +1533,79 @@ fn copy_runtime_tree(src_root: &Path, dst_root: &Path) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+/// Copies only LarpCity runtime files (`bin/` excluding `bin/mods/` and protected scripts,
+/// plus small top-level LarpCity text/script files) for local version snapshots.
+/// Never copies unrelated game root directories such as `pack/`, `target/`, `amd-sdk/`, or large binaries.
+fn copy_larp_snapshot_only(src_root: &Path, dst_root: &Path) -> Result<(), String> {
+    const MAX_SNAPSHOT_TOP_FILE_BYTES: u64 = 2 * 1024 * 1024;
+    const ALLOWED_TOP_EXTS: &[&str] = &["txt", "md", "cmd", "bat", "ps1", "ini", "env"];
+
+    fs::create_dir_all(dst_root)
+        .map_err(|e| format!("创建目标目录失败 ({}): {e}", dst_root.display()))?;
+
+    let src_bin = src_root.join("bin");
+    if src_bin.is_dir() {
+        let dst_bin = dst_root.join("bin");
+        fs::create_dir_all(&dst_bin)
+            .map_err(|e| format!("创建 bin 目录失败: {e}"))?;
+        let bin_entries = fs::read_dir(&src_bin)
+            .map_err(|e| format!("读取 bin 目录失败: {e}"))?;
+        for be in bin_entries.flatten() {
+            let bpath = be.path();
+            let bname = be.file_name().to_string_lossy().to_string();
+            let bname_lower = bname.to_ascii_lowercase();
+            if bpath.is_file() {
+                if is_protected_bin_file(&bname)
+                    || bname_lower.ends_with(".log")
+                    || bname_lower.ends_with(".log.old")
+                {
+                    continue;
+                }
+                copy_file_overwrite(&bpath, &dst_bin.join(&bname))?;
+            } else if bpath.is_dir() {
+                if bname.eq_ignore_ascii_case("mods") {
+                    continue;
+                }
+                copy_all_recursive(&bpath, &dst_bin.join(&bname))?;
+            }
+        }
+    }
+
+    let entries = fs::read_dir(src_root)
+        .map_err(|e| format!("读取源目录失败 ({}): {e}", src_root.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let name_lower = name.to_ascii_lowercase();
+        if is_protected_top_file(&name)
+            || name.eq_ignore_ascii_case("snapshot.txt")
+            || name_lower.ends_with(".log")
+            || name_lower.ends_with(".log.old")
+        {
+            continue;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !ALLOWED_TOP_EXTS.iter().any(|allowed| *allowed == ext) {
+            continue;
+        }
+        if let Ok(meta) = fs::metadata(&path) {
+            if meta.len() > MAX_SNAPSHOT_TOP_FILE_BYTES {
+                continue;
+            }
+        }
+        copy_file_overwrite(&path, &dst_root.join(&name))?;
+    }
+
     Ok(())
 }
 
@@ -2132,6 +2228,58 @@ D648B88DFF2D9A256729E9F67BC9484F4E87877487EDE52251FF145EEAB6931A  larp.exe (insi
         assert!(!warm_nv.needs_full_package);
         let (name_upd, _, _) = pick_preferred_asset(&assets, warm_nv.needs_full_package);
         assert!(name_upd.contains("UPDATE.zip"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_create_local_snapshot_ignores_game_root_pack_and_exe() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_snapshot_whitelist_test_{nonce}"));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("bin").join("D3D12")).unwrap();
+        fs::create_dir_all(tmp.join("bin").join("mods")).unwrap();
+        fs::create_dir_all(tmp.join("pack")).unwrap();
+        fs::create_dir_all(tmp.join("target")).unwrap();
+        fs::create_dir_all(tmp.join("amd-sdk")).unwrap();
+
+        fs::write(tmp.join("BUILD.txt"), "tag: v1.3.1-rc.4\ncommit: abcdef12\n").unwrap();
+        fs::write(tmp.join("series-s.cmd"), "@echo off\n").unwrap();
+        fs::write(tmp.join("options.ini"), "preset=high\n").unwrap();
+        fs::write(tmp.join("game_scarlett_master.exe"), b"MZ-GAME").unwrap();
+        fs::write(tmp.join("larpcity-launcher.log"), "log-line\n").unwrap();
+        fs::write(tmp.join("pack").join("huge.rpf"), b"RPF-DATA").unwrap();
+        fs::write(tmp.join("target").join("artifact.bin"), b"BIN").unwrap();
+        fs::write(tmp.join("amd-sdk").join("sdk.dll"), b"DLL").unwrap();
+        fs::write(tmp.join("bin").join("larp.exe"), b"MZ-LARP").unwrap();
+        fs::write(tmp.join("bin").join("D3D12").join("D3D12Core.dll"), b"MZ-DX12").unwrap();
+        fs::write(tmp.join("bin").join("mods").join("sixm.dll"), b"MZ-SIXM").unwrap();
+
+        // Pre-seed a bloated leftover snapshot folder to verify automatic cleanup.
+        let stale_snap = tmp.join("versions").join("v1.3.1-rc.4");
+        fs::create_dir_all(stale_snap.join("pack")).unwrap();
+        fs::write(stale_snap.join("pack").join("leftover.rpf"), b"OLD").unwrap();
+
+        let vm = VersionManager::new(&tmp, UpdateChannel::Nvidia);
+        let info = vm.create_local_snapshot("v1.3.1-rc.4").unwrap();
+        let snap = tmp.join("versions").join(&info.folder);
+
+        assert!(snap.join("bin").join("larp.exe").is_file());
+        assert!(snap.join("bin").join("D3D12").join("D3D12Core.dll").is_file());
+        assert!(snap.join("BUILD.txt").is_file());
+        assert!(snap.join("series-s.cmd").is_file());
+        assert!(snap.join("snapshot.txt").is_file());
+
+        assert!(!snap.join("pack").exists());
+        assert!(!snap.join("target").exists());
+        assert!(!snap.join("amd-sdk").exists());
+        assert!(!snap.join("game_scarlett_master.exe").exists());
+        assert!(!snap.join("options.ini").exists());
+        assert!(!snap.join("larpcity-launcher.log").exists());
+        assert!(!snap.join("bin").join("mods").exists());
 
         let _ = fs::remove_dir_all(&tmp);
     }
