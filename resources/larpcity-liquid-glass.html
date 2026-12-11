@@ -1437,6 +1437,7 @@
                 <div class="card-meta" id="savesMeta">版本升级与运行库切换自动隔离保护，永不覆盖</div>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="btnBuiltinSave" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">内置通关存档</button>
                 <button id="btnImportSave" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导入存档</button>
                 <button id="btnExportSave" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导出备份</button>
                 <button id="btnOpenSaveDir" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">打开目录</button>
@@ -1508,7 +1509,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.4</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.5</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1839,9 +1840,13 @@
     <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <span style="font-size:11.5px;color:var(--ink-muted);">硬件识别与游戏目录</span>
-        <button id="btnSelectGameDir" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">选择目录</button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btnAutoGameDir" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">自动检测</button>
+          <button id="btnSelectGameDir" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">选择目录</button>
+        </div>
       </div>
       <div id="drawerHwTitle" style="font-size:12.5px;font-weight:600;">AMD Radeon RX 6750 GRE 10GB · Ryzen 5 7500F</div>
+      <div id="drawerGameDir" style="font-size:11px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">游戏目录：自动探测中...</div>
       <div id="drawerHwDetail" style="font-size:11.5px;color:var(--ink-soft);line-height:1.6;">
         显示：1K 全屏 1920×1080 · FSR 3.1 (2x) · 防撕裂开<br />
         显存：10GB 满血分配（默认流预算 · 512MB Mips）<br />
@@ -2576,6 +2581,18 @@
     } catch (e) { toast(`备份失败：${e.message || e}`); }
     finally { btn.disabled = false; }
   };
+  $("#btnBuiltinSave").onclick = async () => {
+    if (!isDesktop) return toast("已应用内置男性全通关存档");
+    const btn = $("#btnBuiltinSave");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("saves.installBuiltin");
+      if (res?.state) hydrateAppState(res.state);
+      else if (res?.saves) { cachedSaves = res.saves; renderSaves(); }
+      toast(res?.msg || "已应用内置通关存档（原存档已自动备份）");
+    } catch (e) { toast(`应用内置存档失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
   $("#btnExportSave").onclick = async () => {
     if (!isDesktop) return toast("已导出存档压缩包");
     try { toast((await hostCall("saves.exportZip"))?.msg || "已导出存档包"); }
@@ -2718,7 +2735,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.4");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.5");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -3350,7 +3367,24 @@
   $("#btnCloseDrawer").onclick = () => toggleDrawer(false);
   $("#drawerBackdrop").onclick = () => toggleDrawer(false);
   $("#btnOpenFullCfg").onclick = () => { toggleDrawer(false); switchView("config"); };
-  $("#btnSelectGameDir").onclick = async () => isDesktop ? toast((await hostCall("launch.selectGameDir"))?.msg || "已更新游戏目录") : toast("桌面版可浏览选择游戏根目录");
+  $("#btnAutoGameDir").onclick = async () => {
+    if (!isDesktop) return toast("已自动扫描并绑定游戏目录");
+    const btn = $("#btnAutoGameDir");
+    btn.disabled = true;
+    toast("正在自动搜索 GTA 6 游戏目录...");
+    try {
+      const res = await hostCall("launch.autoDetectGameDir");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "目录探测完成");
+    } catch (e) { toast(`自动探测失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnSelectGameDir").onclick = async () => {
+    if (!isDesktop) return toast("桌面版可浏览选择游戏根目录");
+    const res = await hostCall("launch.selectGameDir");
+    if (res?.state) hydrateAppState(res.state);
+    toast(res?.msg || "已更新游戏目录");
+  };
   $("#chkLight").onchange = (e) => {
     const theme = e.target.checked ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", theme);
@@ -3398,6 +3432,10 @@
       $("#drawerHwTitle").textContent = s.hwSummary;
     }
     if (s.hwSub) $("#hwStripSub").textContent = s.hwSub;
+    if (typeof s.gameDir === "string") {
+      $("#drawerGameDir").textContent = s.gameDir ? `游戏目录：${s.gameDir}` : "游戏目录：未检测到（将启动器放到游戏根目录或点击自动检测）";
+      $("#drawerGameDir").title = s.gameDir || "";
+    }
     if (s.fgAddons) {
       Object.assign(cachedFgAddons, s.fgAddons);
     }
@@ -3502,7 +3540,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.4";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.5";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

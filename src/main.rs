@@ -8,6 +8,7 @@ mod controls;
 mod fg_addons;
 mod game_runner;
 mod hardware;
+mod logger;
 mod osd;
 mod rpc;
 mod self_update;
@@ -111,13 +112,13 @@ unsafe extern "system" fn launcher_wnd_proc(
 }
 
 fn resolve_larp_root() -> PathBuf {
-    let exe_dir = env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let exe_dir = logger::resolve_exe_dir();
 
     if exe_dir.join("bin").join("larp.exe").exists() || exe_dir.join("larpcity-ui-config.json").exists() {
         return exe_dir;
+    }
+    if exe_dir.join("Larp").join("bin").join("larp.exe").exists() {
+        return exe_dir.join("Larp");
     }
     if let Some(p2) = exe_dir.parent().and_then(|p| p.parent()) {
         if p2.join("bin").join("larp.exe").exists() {
@@ -163,9 +164,11 @@ fn hit_test_to_resize_dir(hit_test: u32) -> Option<ResizeDirection> {
 }
 
 fn main() {
+    let _log_path = logger::init_in_exe_dir();
     self_update::cleanup_old_exe();
     let args: Vec<String> = env::args().collect();
     let larp_root = resolve_larp_root();
+    logger::log_info(&format!("resolved larp_root={}", larp_root.display()));
 
     let find_flag = |flag: &str| -> Option<usize> {
         args.iter().position(|a| a == flag)

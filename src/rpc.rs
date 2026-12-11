@@ -30,10 +30,11 @@ use crate::controls::{run_controls_roundtrip_self_test, ControlsIniManager, KEY_
 use crate::fg_addons;
 use crate::game_runner::{
     apply_nv_profile_1024, backup_saves_snapshot, check_nv_profile, compute_prewarm_pct,
-    count_disk_blobs, export_saves_zip, import_saves_zip, is_larp_running, list_saves,
-    pack_logs_zip, parse_log_telemetry, read_larp_version_label, read_log_tail_shared,
-    restore_save_snapshot, run_crash_diag_self_check, spawn_larp_process, stop_larp_processes,
-    write_game_dir, BlobScanState,
+    count_disk_blobs, ensure_game_dir_auto_detected, export_saves_zip, import_saves_zip,
+    install_builtin_save, is_larp_running, list_saves, pack_logs_zip, parse_log_telemetry,
+    read_game_dir, read_larp_version_label, read_log_tail_shared, resolve_game_exe,
+    restore_save_snapshot, run_crash_diag_self_check, seed_builtin_save_if_needed,
+    spawn_larp_process, stop_larp_processes, write_game_dir, BlobScanState,
 };
 use crate::hardware::{
     get_system_commit_info, parse_play_log_metrics, probe_static_hardware_info, HardwareMonitor,
@@ -128,14 +129,35 @@ impl AppCore {
         });
 
         let hero_slide_count = count_hero_slides(&larp_root);
+        let exe_dir = crate::logger::resolve_exe_dir();
+        let detected_game = ensure_game_dir_auto_detected(&larp_root, &exe_dir, false);
         let blob_scan = Arc::new(BlobScanState::new());
         let initial_blobs = if skip_bg { count_disk_blobs(&larp_root) } else { 0 };
+        let sixm_mgr = SixMManager::new(&larp_root);
+
+        if !skip_bg {
+            if let Err(e) = seed_builtin_save_if_needed(&larp_root) {
+                crate::logger::log_warn(&format!("builtin save seed skipped: {e}"));
+            }
+        }
+        crate::logger::log_info(&format!(
+            "AppCore ready: gpu='{}', vram_mb={:.0}, gameDir='{}', sixm_installed={} ({}), saves={}",
+            gpu,
+            vram_mb,
+            detected_game
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            sixm_mgr.is_client_installed(),
+            sixm_mgr.read_installed_client_tag(),
+            list_saves(&larp_root).len()
+        ));
 
         let core = Arc::new(Self {
             larp_root: larp_root.clone(),
             cfg: Mutex::new(cfg.clone()),
             version_mgr: Mutex::new(VersionManager::new(&larp_root, chan)),
-            sixm_mgr: SixMManager::new(&larp_root),
+            sixm_mgr,
             sixm_bridge: Arc::new(SixMLocalBridge::new(&larp_root)),
             sixm_tunnel: Arc::new(SixMPublicTunnel::new(&larp_root)),
             translator: Mutex::new(ConfigTranslator::new(&larp_root)),
@@ -269,12 +291,26 @@ impl AppCore {
         }));
         self.hardware.start();
 
-        // 2. Async blob scan off startup path
+        // 2. Async blob scan & background full-drive game directory search if not yet bound
         self.blob_scan.trigger_async_scan(
             self.larp_root.clone(),
             true,
             Some(self.emit.clone()),
         );
+        if resolve_game_exe(&self.larp_root).is_none() {
+            let weak = Arc::downgrade(self);
+            thread::spawn(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let exe_dir = crate::logger::resolve_exe_dir();
+                if let Some(found) = ensure_game_dir_auto_detected(&app.larp_root, &exe_dir, true) {
+                    (app.emit)("state", app.build_web_app_state());
+                    (app.emit)(
+                        "toast",
+                        json!(format!("已自动检测到游戏目录：{}", found.display())),
+                    );
+                }
+            });
+        }
 
         // 3. SixM local bridge + initial room list sync
         let bridge = self.sixm_bridge.clone();
@@ -462,6 +498,8 @@ impl AppCore {
         json!({
             "versionLabel": version_label,
             "currentVersion": cur.version_tag,
+            "gameDir": read_game_dir(&self.larp_root).unwrap_or_default(),
+            "logFilePath": crate::logger::log_file_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             "launcherVersion": self_update::LAUNCHER_VERSION,
             "launcherRepo": self_update::LAUNCHER_REPO,
             "launcherUpdate": {
@@ -608,6 +646,7 @@ impl AppCore {
     }
 
     fn send_rpc_err(&self, id: &str, err: &str) {
+        crate::logger::log_error(&format!("RPC error [{id}]: {err}"));
         let msg = json!({ "type": "res", "id": id, "ok": false, "error": err });
         if let Ok(s) = serde_json::to_string(&msg) {
             (self.host_sender)(HostAction::EmitWebJson(s));
@@ -767,9 +806,29 @@ impl AppCore {
                 {
                     write_game_dir(&self.larp_root, &dir)?;
                     let gdir = dir.to_string_lossy().to_string();
-                    Ok(json!({ "ok": true, "msg": format!("已绑定游戏目录：{gdir}") }))
+                    crate::logger::log_info(&format!("user selected gameDir={gdir}"));
+                    Ok(json!({ "ok": true, "gameDir": gdir, "state": self.build_web_app_state(), "msg": format!("已绑定游戏目录：{gdir}") }))
                 } else {
                     Ok(json!({ "ok": false, "msg": "未更改游戏目录" }))
+                }
+            }
+
+            "launch.autoDetectGameDir" => {
+                let exe_dir = crate::logger::resolve_exe_dir();
+                if let Some(found) = ensure_game_dir_auto_detected(&self.larp_root, &exe_dir, true) {
+                    let gdir = found.to_string_lossy().to_string();
+                    Ok(json!({
+                        "ok": true,
+                        "gameDir": gdir,
+                        "state": self.build_web_app_state(),
+                        "msg": format!("已自动识别并绑定游戏目录：{gdir}")
+                    }))
+                } else {
+                    crate::logger::log_warn("autoDetectGameDir failed: game_scarlett_master.exe not found");
+                    Ok(json!({
+                        "ok": false,
+                        "msg": "未自动搜索到 game_scarlett_master.exe，请手动点「选择目录」指定。"
+                    }))
                 }
             }
 
@@ -1518,7 +1577,19 @@ impl AppCore {
 
             "saves.backup" => {
                 let bk = backup_saves_snapshot(&self.larp_root, "manual")?;
+                crate::logger::log_info(&format!("manual save backup created: {bk}"));
                 Ok(json!({ "ok": true, "state": self.build_web_app_state(), "msg": format!("已备份至 {bk}") }))
+            }
+
+            "saves.installBuiltin" => {
+                install_builtin_save(&self.larp_root)?;
+                let saves = list_saves(&self.larp_root);
+                Ok(json!({
+                    "ok": true,
+                    "saves": saves,
+                    "state": self.build_web_app_state(),
+                    "msg": "已应用内置全通关男性存档（原存档已自动备份至 save-backups）"
+                }))
             }
 
             "saves.restore" => {

@@ -164,7 +164,28 @@ impl SixMManager {
     }
 
     pub fn is_client_installed(&self) -> bool {
-        self.sixm_host_dll().is_file() && self.sixm_core_dll().is_file()
+        self.find_installed_client_dlls().is_some()
+    }
+
+    /// Locates `(sixm_host.dll, sixm.dll)` across both flat (`p11.117+`) and legacy nested layouts
+    /// in `mods\` and `bin\mods\`.
+    pub fn find_installed_client_dlls(&self) -> Option<(PathBuf, PathBuf)> {
+        let bin_mods = self.larp_root.join("bin").join("mods");
+        let candidates = [
+            (self.mods_dir.join("sixm_host.dll"), self.mods_dir.join("sixm.dll")),
+            (
+                self.mods_dir.join("sixm_host.dll"),
+                self.mods_dir.join("sixm").join("sixm.dll"),
+            ),
+            (bin_mods.join("sixm_host.dll"), bin_mods.join("sixm.dll")),
+            (
+                bin_mods.join("sixm_host.dll"),
+                bin_mods.join("sixm").join("sixm.dll"),
+            ),
+        ];
+        candidates
+            .into_iter()
+            .find(|(host, core)| host.is_file() && core.is_file())
     }
 
     pub fn is_server_installed(&self) -> bool {
@@ -183,13 +204,22 @@ impl SixMManager {
         if !self.is_client_installed() {
             return "未安装".to_string();
         }
-        if let Ok(raw) = fs::read_to_string(self.client_version_file()) {
-            let trimmed = raw.trim_start_matches('\u{feff}').trim();
-            if !trimmed.is_empty() {
-                return trimmed.to_string();
+        let ver_candidates = [
+            self.client_version_file(),
+            self.larp_root
+                .join("bin")
+                .join("mods")
+                .join("sixm-version.txt"),
+        ];
+        for vf in ver_candidates {
+            if let Ok(raw) = fs::read_to_string(vf) {
+                let trimmed = raw.trim_start_matches('\u{feff}').trim();
+                if !trimmed.is_empty() {
+                    return trimmed.to_string();
+                }
             }
         }
-        "已安装(未知版本)".to_string()
+        "已安装".to_string()
     }
 
     pub fn read_installed_server_tag(&self) -> String {
@@ -791,10 +821,12 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
             download_asset_with_progress(&release.client_asset_url, &dest_path, proxy, Some(on_progress))?;
 
             // Preserve CN edition backup before overwriting
-            let core_dll = self.sixm_core_dll();
-            if self.is_cn_edition_installed() && core_dll.is_file() {
-                let bak = core_dll.with_file_name("sixm.dll.cn.bak");
-                let _ = fs::copy(&core_dll, &bak);
+            let active_core = self
+                .find_installed_client_dlls()
+                .map(|(_, c)| c)
+                .unwrap_or_else(|| self.sixm_core_dll());
+            if self.is_cn_edition_installed() && active_core.is_file() {
+                let _ = fs::copy(&active_core, self.sixm_core_dll().with_file_name("sixm.dll.cn.bak"));
             }
 
             if asset_name.to_ascii_lowercase().ends_with(".dll") {
@@ -804,10 +836,8 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
                             .to_string(),
                     );
                 }
-                if let Some(parent) = core_dll.parent() {
-                    fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-                }
-                fs::copy(&dest_path, &core_dll)
+                let flat_core = self.mods_dir.join("sixm.dll");
+                fs::copy(&dest_path, &flat_core)
                     .map_err(|e| format!("复制 sixm.dll 失败: {e}"))?;
             } else {
                 let extract_dir = self.tmp_dir.join("client_extract");
@@ -835,6 +865,12 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
                     fs::create_dir_all(&self.mods_dir)
                         .map_err(|e| format!("创建 mods 目录失败: {e}"))?;
                     copy_dir_overwrite(src_mods, &self.mods_dir)?;
+                    if dll_found.parent() == Some(src_mods) {
+                        let legacy_nested = self.sixm_core_dll();
+                        if legacy_nested.is_file() {
+                            let _ = fs::remove_file(&legacy_nested);
+                        }
+                    }
                 } else {
                     if !self.sixm_host_dll().is_file() {
                         return Err(
@@ -842,10 +878,8 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
                                 .to_string(),
                         );
                     }
-                    if let Some(parent) = core_dll.parent() {
-                        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
-                    }
-                    fs::copy(&dll_found, &core_dll)
+                    let flat_core = self.mods_dir.join("sixm.dll");
+                    fs::copy(&dll_found, &flat_core)
                         .map_err(|e| format!("复制 sixm.dll 失败: {e}"))?;
                 }
             }
@@ -855,6 +889,11 @@ register_command("pwd", handle_pass, {{ help = "同 /pass <密码>" }})
                 format!("{}\n", release.tag).as_bytes(),
             )
             .map_err(|e| format!("写入版本文件失败: {e}"))?;
+            crate::logger::log_info(&format!(
+                "installed SixM client tag={} installed={}",
+                release.tag,
+                self.is_client_installed()
+            ));
 
             let cn_marker = Self::sixm_data_dir().join("cn-edition.txt");
             if cn_marker.exists() {
@@ -2154,6 +2193,42 @@ mod tests {
 
         assert!(!mgr.sync_room_password_resource("   ").unwrap());
         assert!(!res_dir.exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn sixm_client_detection_supports_flat_nested_and_bin_mods_layouts() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_sixm_layouts_{nonce}"));
+
+        // 1. Flat mods layout (sixm-mod-p11.117)
+        let r1 = tmp.join("flat");
+        fs::create_dir_all(r1.join("mods")).unwrap();
+        fs::write(r1.join("mods").join("sixm_host.dll"), b"h").unwrap();
+        fs::write(r1.join("mods").join("sixm.dll"), b"c").unwrap();
+        let m1 = SixMManager::new(&r1);
+        assert!(m1.is_client_installed());
+        assert_ne!(m1.read_installed_client_tag(), "未安装");
+
+        // 2. Nested mods layout (legacy/CN)
+        let r2 = tmp.join("nested");
+        fs::create_dir_all(r2.join("mods").join("sixm")).unwrap();
+        fs::write(r2.join("mods").join("sixm_host.dll"), b"h").unwrap();
+        fs::write(r2.join("mods").join("sixm").join("sixm.dll"), b"c").unwrap();
+        let m2 = SixMManager::new(&r2);
+        assert!(m2.is_client_installed());
+
+        // 3. Official bin\mods flat layout
+        let r3 = tmp.join("bin_mods");
+        fs::create_dir_all(r3.join("bin").join("mods")).unwrap();
+        fs::write(r3.join("bin").join("mods").join("sixm_host.dll"), b"h").unwrap();
+        fs::write(r3.join("bin").join("mods").join("sixm.dll"), b"c").unwrap();
+        let m3 = SixMManager::new(&r3);
+        assert!(m3.is_client_installed());
 
         let _ = fs::remove_dir_all(&tmp);
     }

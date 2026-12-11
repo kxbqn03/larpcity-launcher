@@ -2,9 +2,9 @@ use crate::types::{CommitInfo, CrashDiagResult, EventCallback, LauncherConfig, S
 use chrono::{DateTime, Local};
 use regex::Regex;
 use serde_json::json;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +19,10 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const EMBEDDED_BUILTIN_SAVE_ZIP: &[u8] = include_bytes!("../resources/builtin-cleared-save.zip");
+pub const BUILTIN_SAVE_SNAPSHOT_NAME: &str = "BuiltIn-Cleared-Male-Save";
+const GAME_MAIN_EXE: &str = "game_scarlett_master.exe";
 
 static USER_STOPPING: AtomicBool = AtomicBool::new(false);
 static LIVE_LOG_LINES: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
@@ -197,9 +201,9 @@ pub fn resolve_game_exe(larp_root: &Path) -> Option<(PathBuf, PathBuf)> {
 pub fn write_game_dir(larp_root: &Path, dir: &Path) -> Result<(), String> {
     let trimmed = dir.to_string_lossy().trim().to_string();
     let clean_dir = PathBuf::from(&trimmed);
-    let exe = clean_dir.join("game_scarlett_master.exe");
+    let exe = clean_dir.join(GAME_MAIN_EXE);
     if !exe.is_file() {
-        return Err(format!("所选目录缺少 game_scarlett_master.exe：\n{trimmed}"));
+        return Err(format!("所选目录缺少 {GAME_MAIN_EXE}：\n{trimmed}"));
     }
     fs::create_dir_all(larp_root)
         .map_err(|e| format!("创建 Larp 根目录失败 ({}): {e}", larp_root.display()))?;
@@ -208,6 +212,177 @@ pub fn write_game_dir(larp_root: &Path, dir: &Path) -> Result<(), String> {
         format!("{trimmed}\r\n").as_bytes(),
     )
     .map_err(|e| format!("写入 game-dir.txt 失败: {e}"))
+}
+
+fn has_game_main_exe(dir: &Path) -> bool {
+    dir.join(GAME_MAIN_EXE).is_file()
+}
+
+fn is_skippable_scan_dir(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "windows"
+            | "$recycle.bin"
+            | "system volume information"
+            | "programdata"
+            | "recovery"
+            | "perflogs"
+            | "msocache"
+            | "appdata"
+            | "node_modules"
+            | ".git"
+            | "cache"
+            | "versions"
+            | "backups"
+            | "save-backups"
+            | "logs"
+            | "windowsapps"
+            | "_update_tmp"
+            | "rust-launcher"
+            | "target"
+    )
+}
+
+fn dir_priority_score(name: &str) -> i32 {
+    let lower = name.to_ascii_lowercase();
+    for kw in [
+        "gta",
+        "grand theft",
+        "cyberleek",
+        "larp",
+        "7952987a",
+        "scarlett",
+        "game",
+        "steam",
+        "xbox",
+        "baidu",
+        "download",
+    ] {
+        if lower.contains(kw) {
+            return 0;
+        }
+    }
+    1
+}
+
+fn scan_subdirs_bounded(
+    root: &Path,
+    max_depth: usize,
+    max_visits: usize,
+    visited: &mut HashSet<PathBuf>,
+) -> Option<PathBuf> {
+    if !root.is_dir() {
+        return None;
+    }
+    if has_game_main_exe(root) {
+        return Some(root.to_path_buf());
+    }
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if visited.insert(canon_root) {
+        queue.push_back((root.to_path_buf(), 0));
+    }
+    let mut checks = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= max_depth || checks >= max_visits {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subdirs: Vec<(i32, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || is_skippable_scan_dir(&name) {
+                continue;
+            }
+            checks += 1;
+            if has_game_main_exe(&p) {
+                return Some(p);
+            }
+            let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+            if visited.insert(canon) {
+                subdirs.push((dir_priority_score(&name), p));
+            }
+            if checks >= max_visits {
+                break;
+            }
+        }
+        subdirs.sort_by_key(|(score, _)| *score);
+        for (_, sub) in subdirs {
+            queue.push_back((sub, depth + 1));
+        }
+    }
+    None
+}
+
+/// Auto-detects the GTA VI game directory (`game_scarlett_master.exe`), checking
+/// `exe_dir`, `larp_root`, parent/sibling directories, and optionally all fixed drives.
+pub fn auto_detect_game_dir(
+    larp_root: &Path,
+    exe_dir: &Path,
+    scan_all_drives: bool,
+) -> Option<PathBuf> {
+    if let Some((existing, _)) = resolve_game_exe(larp_root) {
+        return Some(existing);
+    }
+
+    let mut visited = HashSet::new();
+    let mut roots: Vec<PathBuf> = vec![exe_dir.to_path_buf(), larp_root.to_path_buf()];
+    if let Some(p) = larp_root.parent() {
+        roots.push(p.to_path_buf());
+    }
+    if let Some(p) = exe_dir.parent() {
+        roots.push(p.to_path_buf());
+    }
+
+    for r in roots {
+        if let Some(found) = scan_subdirs_bounded(&r, 2, 400, &mut visited) {
+            return Some(found);
+        }
+    }
+
+    if scan_all_drives {
+        for letter in b'C'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if !drive.is_dir() {
+                continue;
+            }
+            if let Some(found) = scan_subdirs_bounded(&drive, 3, 4000, &mut visited) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
+}
+
+/// Auto-detects `game_scarlett_master.exe` and writes `<larp_root>/game-dir.txt` when found.
+pub fn ensure_game_dir_auto_detected(
+    larp_root: &Path,
+    exe_dir: &Path,
+    scan_all_drives: bool,
+) -> Option<PathBuf> {
+    if let Some((existing, _)) = resolve_game_exe(larp_root) {
+        return Some(existing);
+    }
+    let found = auto_detect_game_dir(larp_root, exe_dir, scan_all_drives)?;
+    match write_game_dir(larp_root, &found) {
+        Ok(()) => {
+            crate::logger::log_info(&format!("auto-detected game_dir={}", found.display()));
+            Some(found)
+        }
+        Err(e) => {
+            crate::logger::log_warn(&format!("failed to persist auto-detected game_dir: {e}"));
+            Some(found)
+        }
+    }
 }
 
 /// Counts cached shader pipeline blob files under `<larp_root>/cache/pipelines/blobs-*`.
@@ -561,27 +736,7 @@ pub fn import_saves_zip(larp_root: &Path, in_zip: &Path) -> Result<(), String> {
     let file = File::open(in_zip)
         .map_err(|e| format!("打开存档 ZIP 失败 ({}): {e}", in_zip.display()))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("解析存档 ZIP 失败: {e}"))?;
-
-    let mut has_root_saves = false;
-    let mut has_nested_saves = false;
-    for i in 0..archive.len() {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
-        let Some(rel) = entry.enclosed_name() else {
-            return Err(format!("检测到不安全的 ZIP 路径: {}", entry.name()));
-        };
-        let norm = rel.to_string_lossy().replace('\\', "/");
-        if starts_with_ascii_ci(&norm, "saves/") && !entry.is_dir() {
-            has_root_saves = true;
-        } else if starts_with_ascii_ci(&norm, "7952987A/saves/") && !entry.is_dir() {
-            has_nested_saves = true;
-        }
-    }
-
-    if !has_root_saves && !has_nested_saves {
-        return Err("所选压缩包内未找到 saves 目录。".to_string());
-    }
+    let has_root_saves = validate_save_zip_structure(&mut archive)?;
 
     let data_title = larp_root.join("data").join("7952987A");
     fs::create_dir_all(&data_title).map_err(|e| format!("创建存档目录失败: {e}"))?;
@@ -598,6 +753,39 @@ pub fn import_saves_zip(larp_root: &Path, in_zip: &Path) -> Result<(), String> {
         fs::remove_dir_all(&dst_storage).map_err(|e| format!("清理旧 storage 目录失败: {e}"))?;
     }
 
+    extract_save_zip_archive(&mut archive, &data_title, has_root_saves)
+}
+
+fn validate_save_zip_structure<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<bool, String> {
+    let mut has_root_saves = false;
+    let mut has_nested_saves = false;
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+        let Some(rel) = entry.enclosed_name() else {
+            return Err(format!("检测到不安全的 ZIP 路径: {}", entry.name()));
+        };
+        let norm = rel.to_string_lossy().replace('\\', "/");
+        if starts_with_ascii_ci(&norm, "saves/") && !entry.is_dir() {
+            has_root_saves = true;
+        } else if starts_with_ascii_ci(&norm, "7952987A/saves/") && !entry.is_dir() {
+            has_nested_saves = true;
+        }
+    }
+    if !has_root_saves && !has_nested_saves {
+        return Err("所选压缩包内未找到 saves 目录。".to_string());
+    }
+    Ok(has_root_saves)
+}
+
+fn extract_save_zip_archive<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    dest_root: &Path,
+    has_root_saves: bool,
+) -> Result<(), String> {
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
@@ -626,16 +814,90 @@ pub fn import_saves_zip(larp_root: &Path, in_zip: &Path) -> Result<(), String> {
         let Some(target_rel) = sub_rel else {
             continue;
         };
-        let out_path = data_title.join(target_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if target_rel.eq_ignore_ascii_case("settings.ini") {
+            continue;
+        }
+        let out_path = dest_root.join(target_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("创建存档子目录失败: {e}"))?;
         }
         let mut out_file = File::create(&out_path)
-            .map_err(|e| format!("写入导入存档文件失败 ({}): {e}", out_path.display()))?;
+            .map_err(|e| format!("写入存档文件失败 ({}): {e}", out_path.display()))?;
         std::io::copy(&mut entry, &mut out_file)
-            .map_err(|e| format!("复制导入存档数据失败: {e}"))?;
+            .map_err(|e| format!("复制存档数据失败: {e}"))?;
+    }
+    Ok(())
+}
+
+fn extract_save_zip_reader<R: Read + Seek>(reader: R, dest_root: &Path) -> Result<(), String> {
+    let mut archive = ZipArchive::new(reader).map_err(|e| format!("解析存档 ZIP 失败: {e}"))?;
+    let has_root_saves = validate_save_zip_structure(&mut archive)?;
+    extract_save_zip_archive(&mut archive, dest_root, has_root_saves)
+}
+
+/// Returns `true` when `data/7952987A/saves` contains at least one non-empty save file.
+pub fn has_active_save_files(larp_root: &Path) -> bool {
+    let saves_dir = larp_root.join("data").join("7952987A").join("saves");
+    if !saves_dir.is_dir() {
+        return false;
+    }
+    WalkDir::new(saves_dir)
+        .into_iter()
+        .flatten()
+        .any(|e| e.file_type().is_file() && e.metadata().map(|m| m.len() > 0).unwrap_or(false))
+}
+
+/// Ensures the bundled cleared male save snapshot exists in `save-backups/BuiltIn-Cleared-Male-Save`
+/// and auto-extracts it into `data/7952987A` ONLY if the user has no active saves yet.
+pub fn seed_builtin_save_if_needed(larp_root: &Path) -> Result<(bool, bool), String> {
+    let snap_dir = larp_root
+        .join("save-backups")
+        .join(BUILTIN_SAVE_SNAPSHOT_NAME);
+    let mut seeded_snapshot = false;
+    if !snap_dir.join("saves").is_dir() {
+        fs::create_dir_all(&snap_dir).map_err(|e| format!("创建内置存档快照目录失败: {e}"))?;
+        extract_save_zip_reader(Cursor::new(EMBEDDED_BUILTIN_SAVE_ZIP), &snap_dir)?;
+        seeded_snapshot = true;
     }
 
+    let mut seeded_active = false;
+    if !has_active_save_files(larp_root) {
+        let data_title = larp_root.join("data").join("7952987A");
+        fs::create_dir_all(&data_title).map_err(|e| format!("创建存档目录失败: {e}"))?;
+        extract_save_zip_reader(Cursor::new(EMBEDDED_BUILTIN_SAVE_ZIP), &data_title)?;
+        seeded_active = true;
+    }
+
+    if seeded_snapshot || seeded_active {
+        crate::logger::log_info(&format!(
+            "builtin cleared save seeded: snapshot={seeded_snapshot}, active={seeded_active}"
+        ));
+    }
+    Ok((seeded_snapshot, seeded_active))
+}
+
+/// Installs the bundled cleared male save as the active save after backing up existing saves.
+pub fn install_builtin_save(larp_root: &Path) -> Result<(), String> {
+    if is_larp_running() {
+        return Err("请先停止运行中的游戏再应用内置通关存档。".to_string());
+    }
+    let data_title = larp_root.join("data").join("7952987A");
+    fs::create_dir_all(&data_title).map_err(|e| format!("创建存档目录失败: {e}"))?;
+
+    let dst_saves = data_title.join("saves");
+    let dst_storage = data_title.join("storage");
+    if dst_saves.is_dir() || dst_storage.is_dir() {
+        backup_saves_snapshot(larp_root, "before-builtin")?;
+    }
+    if dst_saves.is_dir() {
+        fs::remove_dir_all(&dst_saves).map_err(|e| format!("清理旧 saves 目录失败: {e}"))?;
+    }
+    if dst_storage.is_dir() {
+        fs::remove_dir_all(&dst_storage).map_err(|e| format!("清理旧 storage 目录失败: {e}"))?;
+    }
+
+    extract_save_zip_reader(Cursor::new(EMBEDDED_BUILTIN_SAVE_ZIP), &data_title)?;
+    crate::logger::log_info("installed built-in cleared male save into active slot");
     Ok(())
 }
 
@@ -877,12 +1139,22 @@ pub fn spawn_larp_process(
         return Err(format!("未找到 {}", larp_exe.display()));
     }
 
+    if resolve_game_exe(larp_root).is_none() {
+        let _ = ensure_game_dir_auto_detected(larp_root, &crate::logger::resolve_exe_dir(), true);
+    }
     let Some((game_dir, game_exe)) = resolve_game_exe(larp_root) else {
         return Err(
-            "未找到有效的 GTA VI 游戏文件 (game_scarlett_master.exe)，请先设置游戏目录。"
+            "未找到有效的 GTA VI 游戏文件 (game_scarlett_master.exe)，请将启动器放在游戏根目录或点击「自动检测/选择目录」。"
                 .to_string(),
         );
     };
+    crate::logger::log_info(&format!(
+        "spawning larp.exe: larp_root={}, game_dir={}, preload={}, mp={}",
+        larp_root.display(),
+        game_dir.display(),
+        preload,
+        cfg.multiplayer_enabled
+    ));
 
     let is_nv = cfg
         .hardware_profile
@@ -1379,4 +1651,87 @@ fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
         .as_bytes()
         .get(..prefix.len())
         .is_some_and(|s| s.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn auto_detect_finds_game_in_same_exe_root_and_sibling() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("larp_autodetect_test_{nonce}"));
+
+        // Case 1: exe_dir itself IS the game root (same root directory)
+        let same_root = base.join("same_root");
+        let larp1 = same_root.join("Larp");
+        fs::create_dir_all(&larp1).unwrap();
+        fs::write(same_root.join(GAME_MAIN_EXE), b"MZ").unwrap();
+        let found1 = ensure_game_dir_auto_detected(&larp1, &same_root, false);
+        assert_eq!(found1.as_deref(), Some(same_root.as_path()));
+        assert!(resolve_game_exe(&larp1).is_some());
+
+        // Case 2: sibling game folder under shared parent
+        let shared = base.join("shared_parent");
+        let larp2 = shared.join("Larp");
+        let sib_game = shared.join("GTA6.Xbox.CYBERLEEK");
+        fs::create_dir_all(&larp2).unwrap();
+        fs::create_dir_all(&sib_game).unwrap();
+        fs::write(sib_game.join(GAME_MAIN_EXE), b"MZ").unwrap();
+        let found2 = ensure_game_dir_auto_detected(&larp2, &larp2, false);
+        assert_eq!(found2.as_deref(), Some(sib_game.as_path()));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn builtin_save_seeds_empty_root_and_preserves_existing_saves() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("larp_builtin_save_test_{nonce}"));
+
+        // 1. Empty root gets both snapshot and active cleared save (without settings.ini)
+        let empty_root = base.join("empty");
+        fs::create_dir_all(&empty_root).unwrap();
+        let (snap1, act1) = seed_builtin_save_if_needed(&empty_root).unwrap();
+        assert!(snap1);
+        assert!(act1);
+        assert!(has_active_save_files(&empty_root));
+        assert!(empty_root
+            .join("save-backups")
+            .join(BUILTIN_SAVE_SNAPSHOT_NAME)
+            .join("saves")
+            .is_dir());
+        assert!(!empty_root
+            .join("data")
+            .join("7952987A")
+            .join("settings.ini")
+            .exists());
+
+        // 2. Existing user save is preserved on auto-seed, and backed up before explicit install
+        let custom_root = base.join("existing");
+        let custom_save = custom_root
+            .join("data")
+            .join("7952987A")
+            .join("saves")
+            .join("custom_slot.bin");
+        fs::create_dir_all(custom_save.parent().unwrap()).unwrap();
+        fs::write(&custom_save, b"user_save_data").unwrap();
+        let (snap2, act2) = seed_builtin_save_if_needed(&custom_root).unwrap();
+        assert!(snap2);
+        assert!(!act2);
+        assert_eq!(fs::read(&custom_save).unwrap(), b"user_save_data");
+
+        install_builtin_save(&custom_root).unwrap();
+        assert!(!custom_save.exists());
+        assert!(has_active_save_files(&custom_root));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
