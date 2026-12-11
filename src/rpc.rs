@@ -50,6 +50,10 @@ use crate::types::{
 use crate::version::{compare_version_tags, read_current_build_info, VersionManager};
 
 pub const EMBEDDED_HTML: &[u8] = include_bytes!("../resources/larpcity-liquid-glass.html");
+const EMBEDDED_SLIDE_01: &[u8] = include_bytes!("../resources/slides/01-gta6-keyart.jpg");
+const EMBEDDED_SLIDE_02: &[u8] = include_bytes!("../resources/slides/02-vice-city-sunset.jpg");
+const EMBEDDED_SLIDE_03: &[u8] = include_bytes!("../resources/slides/03-vice-city-aerial.jpg");
+const EMBEDDED_SLIDE_04: &[u8] = include_bytes!("../resources/slides/04-leonida-keys-highway.jpg");
 
 #[derive(Debug, Clone)]
 pub enum HostAction {
@@ -2039,7 +2043,23 @@ pub fn handle_custom_protocol_request(larp_root: &Path, uri_str: &str) -> (u16, 
             }
         }
     }
+    if let Some((mime, bytes)) = embedded_asset_fallback(clean_rel) {
+        return (200, mime, "max-age=86400", bytes.to_vec());
+    }
     (404, "text/plain; charset=utf-8", "no-store", b"Not Found".to_vec())
+}
+
+fn embedded_asset_fallback(clean_rel: &str) -> Option<(&'static str, &'static [u8])> {
+    let norm = clean_rel.replace('\\', "/").to_ascii_lowercase();
+    match norm.as_str() {
+        "assets/slides/01-gta6-keyart.png" | "assets/slides/01-gta6-keyart.jpg" => {
+            Some(("image/jpeg", EMBEDDED_SLIDE_01))
+        }
+        "assets/slides/02-vice-city-sunset.jpg" => Some(("image/jpeg", EMBEDDED_SLIDE_02)),
+        "assets/slides/03-vice-city-aerial.jpg" => Some(("image/jpeg", EMBEDDED_SLIDE_03)),
+        "assets/slides/04-leonida-keys-highway.jpg" => Some(("image/jpeg", EMBEDDED_SLIDE_04)),
+        _ => None,
+    }
 }
 
 fn count_hero_slides(larp_root: &Path) -> usize {
@@ -2054,7 +2074,7 @@ fn count_hero_slides(larp_root: &Path) -> usize {
                 )
             })
             .count();
-        if c > 0 {
+        if c >= 4 {
             return c;
         }
     }
@@ -2123,6 +2143,35 @@ mod tests {
         let val = res.expect("mp.stopHost returned Err");
         assert_eq!(val.get("ok").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(val.get("running").and_then(|v| v.as_bool()), Some(false));
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn embedded_hero_slides_fallback_when_disk_assets_missing() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_root = std::env::temp_dir().join(format!("larp_slides_fallback_{nonce}"));
+        fs::create_dir_all(&tmp_root).unwrap();
+
+        let uris = [
+            "https://larpcity.localhost/assets/slides/01-gta6-keyart.png",
+            "https://larpcity.localhost/assets/slides/02-vice-city-sunset.jpg",
+            "https://larpcity.localhost/assets/slides/03-vice-city-aerial.jpg",
+            "https://larpcity.localhost/assets/slides/04-leonida-keys-highway.jpg",
+        ];
+        for uri in uris {
+            let (status, mime, _, bytes) = handle_custom_protocol_request(&tmp_root, uri);
+            assert_eq!(status, 200, "unexpected status for {uri}");
+            assert_eq!(mime, "image/jpeg", "unexpected mime for {uri}");
+            assert!(bytes.len() > 10_000, "slide payload too small for {uri}");
+            assert!(
+                bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+                "missing JPEG header for {uri}"
+            );
+        }
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

@@ -1539,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "larpcity-launcher"
-version = "1.5.3"
+version = "1.5.4"
 dependencies = [
  "chrono",
  "libloading",
