@@ -1369,9 +1369,11 @@
                 </div>
 
                 <div style="display:flex;flex-direction:column;gap:9px;">
-                  <div style="display:flex;gap:8px;align-items:center;">
-                    <input id="inpHostName" aria-label="房间名称" class="glass-input" value="罪恶都市好友房" style="flex:1.3;min-width:0;" placeholder="房间名称" />
-                    <input id="inpHostPassword" aria-label="房间密码" class="glass-input" value="" style="flex:1;min-width:0;" placeholder="房间密码（留空公开）" />
+                  <div style="display:flex;gap:7px;align-items:center;">
+                    <input id="inpHostName" aria-label="房间名称" class="glass-input" value="罪恶都市好友房" style="flex:1.25;min-width:0;" placeholder="房间名称" />
+                    <input id="inpHostPassword" aria-label="房间密码" class="glass-input" value="" style="flex:0.95;min-width:0;" placeholder="密码（留空公开）" />
+                    <input id="inpHostPort" aria-label="本地端口" type="number" min="1024" max="65535" value="30120" title="私服本地 UDP 端口（默认 30120，用 ChmlFrp / 自定义端口时填写）" class="glass-input" style="width:76px;flex-shrink:0;text-align:center;font-family:var(--font-mono);padding:0 6px;" placeholder="30120" />
+                    <button id="btnSaveHostPort" class="quiet-btn" title="保存并应用自定义端口" style="height:32px;padding:0 9px;font-size:11px;flex-shrink:0;">改端口</button>
                   </div>
                   <div style="display:flex;flex-direction:column;gap:7px;">
                     <label class="apple-switch">
@@ -1406,12 +1408,13 @@
                   </div>
                   <div id="hostResultWell" class="lg-well" style="padding:9px 11px;display:flex;flex-direction:column;gap:6px;">
                     <div id="hostNetWarn" style="font-size:11px;line-height:1.4;color:#FFD60A;">
-                      尚未绑定公网地址 · 点「Playit网页」添加 Custom UDP → 30120 或手动填入 .ply.gg:端口
+                      尚未绑定公网地址 · ChmlFrp / Playit 请创建 UDP → 本地端口 30120 隧道，再把外网 地址:端口 填到下方保存
                     </div>
                     <div style="display:flex;gap:6px;align-items:center;">
-                      <input id="inpPublicAddr" aria-label="公网穿透地址" class="glass-input" placeholder="如：neon-vice.ply.gg:45123 或 公网IP:30120" style="flex:1;height:28px;font-size:11.5px;font-family:var(--font-mono);" />
-                      <button id="btnSavePublicAddr" class="quiet-btn" style="height:28px;padding:0 10px;font-size:11px;flex-shrink:0;">保存</button>
-                      <button id="btnOpenPlayitWeb" class="quiet-btn" style="height:28px;padding:0 10px;font-size:11px;flex-shrink:0;">Playit网页</button>
+                      <input id="inpPublicAddr" aria-label="公网穿透地址" class="glass-input" placeholder="如：xx.chmlfrp.cn:23456 / .ply.gg:端口 / 公网IP:端口" style="flex:1;height:28px;font-size:11.5px;font-family:var(--font-mono);min-width:0;" />
+                      <button id="btnSavePublicAddr" class="quiet-btn" style="height:28px;padding:0 9px;font-size:11px;flex-shrink:0;">保存</button>
+                      <button id="btnOpenChmlFrp" class="quiet-btn" title="打开 ChmlFrp 国内免费低延迟内网穿透面板" style="height:28px;padding:0 9px;font-size:11px;flex-shrink:0;">ChmlFrp</button>
+                      <button id="btnOpenPlayitWeb" class="quiet-btn" title="打开 Playit.gg 面板" style="height:28px;padding:0 9px;font-size:11px;flex-shrink:0;">Playit</button>
                     </div>
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
                       <code id="hostJoinCode" style="font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">等待启动房间或绑定公网穿透地址...</code>
@@ -2498,16 +2501,22 @@
   let cachedPublicHostAddr = "";
   let cachedLanHostAddr = "";
   let cachedServerFp = "";
+  let cachedHostPort = 30120;
+  function getUiHostPort() {
+    const n = parseInt(($("#inpHostPort")?.value || "").trim(), 10);
+    return Number.isFinite(n) && n >= 1024 && n <= 65535 ? n : cachedHostPort;
+  }
   function updateHostSharePanel() {
     const typed = ($("#inpPublicAddr")?.value || "").trim();
     const pub = typed || cachedPublicHostAddr;
     const addr = pub || cachedLanHostAddr || "";
+    const curPort = getUiHostPort();
     if (pub) {
       $("#hostNetWarn").style.color = "#30D158";
-      $("#hostNetWarn").textContent = `公网地址已绑定：${pub}（朋友可直接直连或从公网列表加入）`;
+      $("#hostNetWarn").textContent = `公网地址已绑定：${pub}（对应本地 UDP ${curPort}，朋友可直接直连或从公网列表加入）`;
     } else {
       $("#hostNetWarn").style.color = "#FFD60A";
-      $("#hostNetWarn").textContent = "尚未绑定公网地址：外网朋友无法直连局域网 IP，请点「Playit网页」创建 Custom UDP → 30120，或手动粘贴到下方保存";
+      $("#hostNetWarn").textContent = `尚未绑定公网地址：ChmlFrp / Playit 请创建 UDP 隧道 → 本机 ${curPort}，再把分配的 域名/IP:端口 粘贴下方保存`;
     }
     if (addr) {
       $("#hostJoinCode").textContent = cachedServerFp ? `join ${addr} ${cachedServerFp}` : `connect ${addr}`;
@@ -2515,7 +2524,7 @@
       $("#hostJoinCode").textContent = "等待启动房间或绑定公网穿透地址...";
     }
     const fpShort = cachedServerFp ? `${cachedServerFp.slice(0, 12)}…` : "启动后读取";
-    $("#hostLanMeta").textContent = `同局域网直连：${cachedLanHostAddr || "探测中"} · 证书指纹：${fpShort}`;
+    $("#hostLanMeta").textContent = `同局域网：${cachedLanHostAddr || "探测中"} · 本地监听 UDP ${curPort} · 指纹：${fpShort}`;
   }
 
   $("#btnStartHost").onclick = async () => {
@@ -2523,7 +2532,13 @@
     const usePlayit = $("#chkPlayitSwitch").checked;
     const name = $("#inpHostName").value.trim() || "罪恶都市好友房";
     const password = $("#inpHostPassword").value.trim();
+    const portRaw = ($("#inpHostPort")?.value || "").trim();
+    const portNum = parseInt(portRaw, 10);
+    const publicAddr = ($("#inpPublicAddr")?.value || "").trim();
     if (isDesktop) {
+      if (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535) {
+        return toast("自定义端口请填写 1024 ~ 65535 的整数");
+      }
       const btn = $("#btnStartHost");
       const stopBtn = $("#btnStopHost");
       const wasRestart = btn.textContent.includes("重启");
@@ -2532,7 +2547,7 @@
       btn.textContent = wasRestart ? "正在重启..." : "正在启动...";
       let isNowRunning = false;
       try {
-        const res = await hostCall("mp.startHost", { name, isPublic: pub, password, usePlayit });
+        const res = await hostCall("mp.startHost", { name, port: portNum, publicAddr, isPublic: pub, password, usePlayit });
         if (res?.state) hydrateAppState(res.state);
         if (res?.joinCode) cachedPublicHostAddr = res.joinCode.includes("192.168.") ? cachedPublicHostAddr : res.joinCode;
         updateHostSharePanel();
@@ -2643,6 +2658,30 @@
       if (res?.state) hydrateAppState(res.state);
       toast(res?.msg || "公网地址已保存");
     } catch (e) { toast(`保存失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnOpenChmlFrp").onclick = async () => {
+    if (!isDesktop) return toast("将打开 https://panel.chmlfrp.net/user");
+    try { toast((await hostCall("mp.openChmlFrpWeb"))?.msg || "已打开 ChmlFrp 控制台"); }
+    catch (e) { toast(`打开失败：${e.message || e}`); }
+  };
+  $("#btnSaveHostPort").onclick = async () => {
+    const portNum = parseInt(($("#inpHostPort")?.value || "").trim(), 10);
+    if (!Number.isFinite(portNum) || portNum < 1024 || portNum > 65535) {
+      return toast("端口号需在 1024 ~ 65535 之间");
+    }
+    if (!isDesktop) {
+      cachedHostPort = portNum;
+      updateHostSharePanel();
+      return toast(`本地私服端口已设为 UDP ${portNum}`);
+    }
+    const btn = $("#btnSaveHostPort");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("mp.setServerPort", { port: portNum });
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || `本地端口已设为 ${portNum}`);
+    } catch (e) { toast(`改端口失败：${e.message || e}`); }
     finally { btn.disabled = false; }
   };
   $("#btnOpenPlayitWeb").onclick = async () => {
@@ -3909,6 +3948,10 @@
         : s.sixmStatusMeta;
     }
     if (s.serverName) $("#inpHostName").value = s.serverName;
+    if (typeof s.serverPort === "number" && s.serverPort >= 1024) {
+      cachedHostPort = s.serverPort;
+      if (document.activeElement !== $("#inpHostPort")) $("#inpHostPort").value = String(s.serverPort);
+    }
     if (typeof s.roomPassword === "string" && document.activeElement !== $("#inpHostPassword")) {
       $("#inpHostPassword").value = s.roomPassword;
     }

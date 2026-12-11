@@ -520,15 +520,15 @@ impl AppCore {
                 (false, String::new(), String::new())
             }
         };
-        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+        let port = self.current_server_port(&srv_cfg);
         let cached_pub = self.last_public_addr.lock().unwrap().clone();
         let playit_addr = self.sixm_tunnel.last_tunnel_address();
-        let server_public_addr = if !playit_addr.is_empty() {
-            playit_addr.clone()
-        } else if !cached_pub.is_empty() {
+        let server_public_addr = if !cached_pub.is_empty() {
             cached_pub
-        } else {
+        } else if !srv_cfg.public_addr.trim().is_empty() {
             srv_cfg.public_addr.trim().to_string()
+        } else {
+            playit_addr.clone()
         };
         let server_lan_addr = format!("{}:{port}", get_primary_lan_ipv4());
         let server_fp = if !srv_live_fp.is_empty() {
@@ -667,6 +667,7 @@ impl AppCore {
             "playerName": client_cfg.player_name,
             "sixmStatusMeta": sixm_status_meta,
             "serverName": srv_cfg.list_name,
+            "serverPort": port,
             "serverRunning": srv_running,
             "serverPlayers": if srv_running { self.sixm_mgr.read_online_players_snapshot() } else { Vec::new() },
             "serverPublicAddr": server_public_addr,
@@ -784,6 +785,12 @@ impl AppCore {
         }
     }
 
+    fn current_server_port(&self, srv_cfg: &crate::types::SixmServerConfig) -> u16 {
+        let saved = self.cfg.lock().unwrap().sixm_server_port;
+        let fallback = if saved >= 1024 { saved } else { 30120 };
+        crate::sixm::parse_port_from_bind(&srv_cfg.bind, fallback)
+    }
+
     fn current_server_fingerprint(&self) -> String {
         let live = self
             .server_handle
@@ -849,7 +856,7 @@ impl AppCore {
     fn start_playit_with_sync(self: &Arc<Self>) -> Result<(Option<String>, Option<String>, String), String> {
         let proxy = self.cfg.lock().unwrap().update_proxy.clone();
         let srv_cfg = self.sixm_mgr.load_server_config();
-        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+        let port = self.current_server_port(&srv_cfg);
         let weak = Arc::downgrade(self);
         let on_ready: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |discovered| {
             if let Some(app) = weak.upgrade() {
@@ -1369,9 +1376,33 @@ impl AppCore {
                 let mut srv_cfg = self.sixm_mgr.load_server_config();
                 srv_cfg.list_name = name;
                 srv_cfg.public_listing = is_pub;
-                let pa = self.last_public_addr.lock().unwrap().clone();
-                if !pa.is_empty() {
-                    srv_cfg.public_addr = pa;
+                if let Some(port_val) = parse_port_from_rpc(p)? {
+                    srv_cfg.bind = format!("0.0.0.0:{port_val}");
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.sixm_server_port = port_val;
+                    save_unified(&self.larp_root, &cfg)?;
+                } else {
+                    let saved_port = self.cfg.lock().unwrap().sixm_server_port;
+                    if saved_port >= 1024 && !self.sixm_mgr.server_toml().exists() {
+                        srv_cfg.bind = format!("0.0.0.0:{saved_port}");
+                    }
+                }
+                let typed_pub = get_str("publicAddr", "")
+                    .trim_start_matches("join ")
+                    .trim_start_matches("connect ")
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if p.get("publicAddr").is_some() {
+                    *self.last_public_addr.lock().unwrap() = typed_pub.clone();
+                    srv_cfg.public_addr = typed_pub;
+                } else {
+                    let pa = self.last_public_addr.lock().unwrap().clone();
+                    if !pa.is_empty() {
+                        srv_cfg.public_addr = pa;
+                    }
                 }
                 self.sixm_mgr.save_server_config(&srv_cfg)?;
 
@@ -1394,7 +1425,7 @@ impl AppCore {
                         format!("sixm-server.exe 启动后提前退出：{last_line}")
                     });
                 }
-                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let port = self.current_server_port(&srv_cfg);
                 let join_code = if srv_cfg.public_addr.trim().is_empty() {
                     format!("{}:{port}", get_primary_lan_ipv4())
                 } else {
@@ -1439,7 +1470,7 @@ impl AppCore {
                     } else if !srv_cfg.public_addr.trim().is_empty() {
                         code = srv_cfg.public_addr.trim().to_string();
                     } else {
-                        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                        let port = self.current_server_port(&srv_cfg);
                         code = format!("{}:{port}", get_primary_lan_ipv4());
                     }
                 }
@@ -1495,6 +1526,73 @@ impl AppCore {
                 Ok(json!({ "ok": true, "url": url, "msg": format!("已在浏览器打开 {url}") }))
             }
 
+            "mp.openChmlFrpWeb" => {
+                let url = "https://panel.chmlfrp.net/user";
+                open_url_in_browser(url);
+                Ok(json!({ "ok": true, "url": url, "msg": "已在浏览器打开 ChmlFrp 控制台（创建 UDP 隧道填写本机对应端口）" }))
+            }
+
+            "mp.setServerPort" => {
+                let port = parse_port_from_rpc(p)?
+                    .ok_or_else(|| "请输入 1024~65535 之间的端口号".to_string())?;
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.sixm_server_port = port;
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                let mut srv_cfg = self.sixm_mgr.load_server_config();
+                let new_bind = format!("0.0.0.0:{port}");
+                let changed = srv_cfg.bind.trim() != new_bind;
+                srv_cfg.bind = new_bind;
+                self.sixm_mgr.save_server_config(&srv_cfg)?;
+
+                let running_now = {
+                    let mut g = self.server_handle.lock().unwrap();
+                    g.as_mut().is_some_and(|h| h.is_running())
+                };
+                let mut restarted = false;
+                if running_now && changed {
+                    let old = { self.server_handle.lock().unwrap().take() };
+                    if let Some(h) = old {
+                        let _ = h.stop();
+                    }
+                    crate::sixm::kill_orphan_sixm_servers();
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                    let handle = start_server_process(&self.larp_root, Some(&proxy), self.emit.clone())?;
+                    let fp = handle.fingerprint();
+                    self.sixm_bridge.update_local_server(
+                        handle.is_running(),
+                        &srv_cfg,
+                        &fp,
+                        &get_primary_lan_ipv4(),
+                    );
+                    *self.server_handle.lock().unwrap() = Some(handle);
+                    restarted = true;
+                } else {
+                    let fp = self.current_server_fingerprint();
+                    self.sixm_bridge.update_local_server(
+                        running_now,
+                        &srv_cfg,
+                        &fp,
+                        &get_primary_lan_ipv4(),
+                    );
+                }
+
+                let msg = if restarted {
+                    format!("本地私服端口已改为 UDP {port} 并自动重启（内网穿透请同步映射到 127.0.0.1:{port}）")
+                } else {
+                    format!("本地私服端口已设为 UDP {port}（一键开房时生效，ChmlFrp/Playit 请指向 127.0.0.1:{port}）")
+                };
+                Ok(json!({
+                    "ok": true,
+                    "port": port,
+                    "restarted": restarted,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
+                }))
+            }
+
             "mp.copyInvite" => {
                 let mode = get_str("mode", "guide");
                 let mut addr = get_str("addr", "").trim().to_string();
@@ -1506,7 +1604,7 @@ impl AppCore {
                     } else if !srv_cfg.public_addr.trim().is_empty() {
                         addr = srv_cfg.public_addr.trim().to_string();
                     } else {
-                        let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                        let port = self.current_server_port(&srv_cfg);
                         addr = format!("{}:{port}", get_primary_lan_ipv4());
                     }
                 }
@@ -1554,7 +1652,7 @@ impl AppCore {
             "mp.diagnoseNet" => {
                 let proxy = self.cfg.lock().unwrap().update_proxy.clone();
                 let mut srv_cfg = self.sixm_mgr.load_server_config();
-                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let port = self.current_server_port(&srv_cfg);
                 let mut detail = self.sixm_tunnel.diagnose_network_detail(port, &srv_cfg, Some(&proxy));
                 if detail.can_use_upnp_direct {
                     if let Ok(um) = crate::tunnel::try_map_upnp_udp_port(
@@ -1649,7 +1747,7 @@ impl AppCore {
 
             "mp.openFirewall" => {
                 let srv_cfg = self.sixm_mgr.load_server_config();
-                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let port = self.current_server_port(&srv_cfg);
                 let msg = SixMPublicTunnel::open_firewall_rules(port)?;
                 Ok(json!({ "ok": true, "msg": msg }))
             }
@@ -1672,7 +1770,7 @@ impl AppCore {
 
             "mp.copyIpv6Join" => {
                 let srv_cfg = self.sixm_mgr.load_server_config();
-                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, 30120);
+                let port = self.current_server_port(&srv_cfg);
                 let v6 = get_public_ipv6_address();
                 let endpoint = if let Some(ref addr) = v6 {
                     format!("[{addr}]:{port}")
@@ -1726,7 +1824,10 @@ impl AppCore {
             "et.host" => {
                 let proxy = self.cfg.lock().unwrap().update_proxy.clone();
                 let regenerate = get_bool("regenerate", false);
-                let st = self.easytier.start_host(Some(&proxy), Some(&self.emit), regenerate)?;
+                let srv_cfg = self.sixm_mgr.load_server_config();
+                let fallback_port = self.cfg.lock().unwrap().sixm_server_port.max(1024);
+                let port = crate::sixm::parse_port_from_bind(&srv_cfg.bind, fallback_port);
+                let st = self.easytier.start_host(Some(&proxy), Some(&self.emit), regenerate, port)?;
                 let srv_running = self
                     .server_handle
                     .lock()
@@ -2893,6 +2994,54 @@ fn fmt_bool(b: bool) -> &'static str {
     if b { "True" } else { "False" }
 }
 
+fn parse_port_from_rpc(p: &Value) -> Result<Option<u16>, String> {
+    let Some(raw_val) = p.get("port") else {
+        return Ok(None);
+    };
+    let parsed: u64 = if let Some(n) = raw_val.as_u64() {
+        n
+    } else if let Some(s) = raw_val.as_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        trimmed
+            .parse::<u64>()
+            .map_err(|_| "端口号格式无效，请填写 1024~65535 的整数".to_string())?
+    } else {
+        return Err("端口号格式无效，请填写 1024~65535 的整数".to_string());
+    };
+    validate_custom_port(parsed).map(Some)
+}
+
+fn validate_custom_port(raw: u64) -> Result<u16, String> {
+    if !(1024..=65535).contains(&raw) {
+        return Err("自定义端口范围需在 1024 ~ 65535 之间（避免系统保留端口）".to_string());
+    }
+    let port = raw as u16;
+    if matches!(port, 11610 | 11611 | 15899 | 30121 | 30125 | 30129..=30135) {
+        return Err(format!(
+            "端口 {port} 为启动器内置桥接/组网保留端口，请换用其他端口（如 30120、25565、40120）"
+        ));
+    }
+    Ok(port)
+}
+
+fn open_url_in_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("cmd.exe")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+    }
+}
+
 fn build_et_invite_text(invite: &str) -> String {
     format!(
         "【LarpCity 低延迟联机邀请】\r\n邀请码：{invite}\r\n用法：打开 LarpCity 启动器 → 联机 → 把邀请码粘贴到顶部输入框 → 点「进入房间」，再启动游戏即可自动连接（免费 P2P 直连，无需管理员权限）。"
@@ -3017,6 +3166,31 @@ mod tests {
         assert!(report.contains("SysDiagScore="));
         let val = diag_res.expect("sys.diagnose returned Err");
         assert_eq!(val.get("ok").and_then(|v| v.as_bool()), Some(true));
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn mp_set_server_port_persists_bind_and_rejects_reserved() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_root = std::env::temp_dir().join(format!("larp_rpc_port_test_{nonce}"));
+        fs::create_dir_all(&tmp_root).unwrap();
+
+        let noop: HostActionSender = Arc::new(|_| {});
+        let core = AppCore::new(tmp_root.clone(), true, noop);
+
+        let ok_res = core
+            .execute_command("mp.setServerPort", &json!({ "port": 25565 }))
+            .expect("valid custom port should succeed");
+        assert_eq!(ok_res.get("port").and_then(|v| v.as_u64()), Some(25565));
+        assert_eq!(core.sixm_mgr.load_server_config().bind, "0.0.0.0:25565");
+        assert_eq!(core.cfg.lock().unwrap().sixm_server_port, 25565);
+
+        assert!(core.execute_command("mp.setServerPort", &json!({ "port": 80 })).is_err());
+        assert!(core.execute_command("mp.setServerPort", &json!({ "port": 30129 })).is_err());
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

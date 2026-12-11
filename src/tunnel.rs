@@ -460,7 +460,7 @@ impl SixMPublicTunnel {
             let addr = non_empty_opt(self.last_tunnel_address());
             let msg = match (&addr, &claim) {
                 (Some(a), _) => format!("Playit 穿透已上线：{a}"),
-                (None, Some(_)) => "请在浏览器完成 Playit 认领后，添加 Custom UDP → 30120 隧道".to_string(),
+                (None, Some(_)) => format!("请在浏览器完成 Playit 认领后，添加 Custom UDP → {port} 隧道"),
                 (None, None) => format!("Playit 穿透正在运行中（本地 UDP {port}），如未配置请前往 playit.gg 添加 Custom UDP → {port}"),
             };
             return Ok((claim, addr, msg));
@@ -626,7 +626,7 @@ impl SixMPublicTunnel {
         let msg = if let Some(ref addr) = found_addr {
             format!("Playit 穿透已上线：{addr}")
         } else if found_claim.is_some() {
-            "请在打开的链接认领 Playit 设备并添加 Custom UDP → 30120 隧道".to_string()
+            format!("请在打开的链接认领 Playit 设备并添加 Custom UDP → {port} 隧道")
         } else if has_saved_secret {
             format!("Playit 已登录但尚未配置隧道：请点击「Playit网页」前往 playit.gg 添加 Custom UDP（本地端口 {port}），添加后会自动捕获地址")
         } else {

@@ -37,7 +37,7 @@ pub const DEFAULT_NODES: &[&str] = &[
 
 pub const HOST_VIRTUAL_IP: &str = "10.126.126.1";
 pub const GAME_PORT: u16 = 30120;
-pub const LOCAL_FORWARD_PORT: u16 = 30121;
+pub const LOCAL_FORWARD_PORT: u16 = 30125;
 const RPC_PORTAL: &str = "127.0.0.1:15899";
 const HOST_LISTEN_PORT: u16 = 11610;
 const JOIN_LISTEN_PORT: u16 = 11611;
@@ -46,19 +46,39 @@ const INVITE_PREFIX: &str = "LCET1";
 fn invite_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"LCET1-([a-z0-9]{6,32})-([A-Za-z0-9]{6,64})").expect("valid invite regex")
+        Regex::new(r"LCET1-([a-z0-9]{6,32})-([A-Za-z0-9]{6,64})(?:-(\d{2,5}))?")
+            .expect("valid invite regex")
     })
+}
+
+fn default_game_port() -> u16 {
+    GAME_PORT
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EtNetwork {
     pub name: String,
     pub secret: String,
+    #[serde(default = "default_game_port")]
+    pub game_port: u16,
 }
 
 impl EtNetwork {
+    pub fn effective_port(&self) -> u16 {
+        if self.game_port == 0 {
+            GAME_PORT
+        } else {
+            self.game_port
+        }
+    }
+
     pub fn invite_code(&self) -> String {
-        format!("{INVITE_PREFIX}-{}-{}", self.name, self.secret)
+        let port = self.effective_port();
+        if port == GAME_PORT {
+            format!("{INVITE_PREFIX}-{}-{}", self.name, self.secret)
+        } else {
+            format!("{INVITE_PREFIX}-{}-{}-{port}", self.name, self.secret)
+        }
     }
 }
 
@@ -225,13 +245,24 @@ impl EasyTierManager {
         proxy: Option<&str>,
         emit: Option<&EventCallback>,
         regenerate: bool,
+        game_port: u16,
     ) -> Result<EtStatus, String> {
         self.ensure_installed(proxy, emit)?;
+        let port = if game_port == 0 { GAME_PORT } else { game_port };
         let mut cfg = self.load_cfg();
-        let network = match (&cfg.host_network, regenerate) {
-            (Some(n), false) => n.clone(),
+        let network = match (cfg.host_network.take(), regenerate) {
+            (Some(mut n), false) => {
+                if n.game_port != port {
+                    n.game_port = port;
+                    cfg.host_network = Some(n.clone());
+                    self.save_cfg(&cfg);
+                } else {
+                    cfg.host_network = Some(n.clone());
+                }
+                n
+            }
             _ => {
-                let n = generate_network();
+                let n = generate_network(port);
                 cfg.host_network = Some(n.clone());
                 self.save_cfg(&cfg);
                 n
@@ -267,10 +298,11 @@ impl EasyTierManager {
         self.save_cfg(&cfg);
 
         let vip = derive_join_ip(&network);
+        let remote_port = network.effective_port();
         let nodes = self.resolve_nodes(proxy);
         let mut args = base_args(&network, &vip, "lc-join", "LarpCity-Friend", JOIN_LISTEN_PORT);
         args.push("--port-forward".into());
-        args.push(format!("udp://127.0.0.1:{LOCAL_FORWARD_PORT}/{HOST_VIRTUAL_IP}:{GAME_PORT}"));
+        args.push(format!("udp://127.0.0.1:{LOCAL_FORWARD_PORT}/{HOST_VIRTUAL_IP}:{remote_port}"));
         for n in &nodes {
             args.push("-p".into());
             args.push(n.clone());
@@ -458,9 +490,15 @@ pub fn parse_peer_json(raw: &str) -> Vec<EtPeer> {
 
 pub fn parse_invite(text: &str) -> Option<EtNetwork> {
     let caps = invite_regex().captures(text.trim())?;
+    let game_port = caps
+        .get(3)
+        .and_then(|m| m.as_str().parse::<u16>().ok())
+        .filter(|p| *p >= 1)
+        .unwrap_or(GAME_PORT);
     Some(EtNetwork {
         name: caps.get(1)?.as_str().to_string(),
         secret: caps.get(2)?.as_str().to_string(),
+        game_port,
     })
 }
 
@@ -481,10 +519,11 @@ fn random_hex(len: usize, salt: &str) -> String {
     hex[..len.min(hex.len())].to_string()
 }
 
-fn generate_network() -> EtNetwork {
+fn generate_network(game_port: u16) -> EtNetwork {
     EtNetwork {
         name: format!("lc{}", random_hex(10, "name")),
         secret: random_hex(16, "secret"),
+        game_port: if game_port == 0 { GAME_PORT } else { game_port },
     }
 }
 
@@ -603,18 +642,23 @@ mod tests {
 
     #[test]
     fn invite_roundtrip_and_extraction_from_chat_text() {
-        let net = generate_network();
+        let net = generate_network(GAME_PORT);
         let code = net.invite_code();
         assert!(code.starts_with("LCET1-lc"));
         assert_eq!(parse_invite(&code), Some(net.clone()));
         let pasted = format!("快来联机！邀请码：{code} （复制到启动器）");
         assert_eq!(parse_invite(&pasted), Some(net));
         assert!(parse_invite("connect 1.2.3.4:30120").is_none());
+
+        let custom = generate_network(25565);
+        let c_code = custom.invite_code();
+        assert!(c_code.ends_with("-25565"));
+        assert_eq!(parse_invite(&c_code), Some(custom));
     }
 
     #[test]
     fn join_ip_stays_in_friend_range() {
-        let net = generate_network();
+        let net = generate_network(GAME_PORT);
         let ip = derive_join_ip(&net);
         let last: u16 = ip.rsplit('.').next().unwrap().parse().unwrap();
         assert!(ip.starts_with("10.126.126."));
