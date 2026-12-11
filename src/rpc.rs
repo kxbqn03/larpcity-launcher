@@ -250,6 +250,23 @@ impl AppCore {
             let mut snap_mut = snap.clone();
             snap_mut.fps = lm.fps.or(lt.fps);
             snap_mut.larp_vram_mb = lm.larp_vram_mb.or(lt.vram_used_mb);
+            let srv_online = app
+                .server_handle
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|h| h.is_running()))
+                .unwrap_or(false);
+            if srv_online {
+                let players = app.sixm_mgr.read_online_players_snapshot();
+                if let Some(best) = players
+                    .iter()
+                    .filter_map(|p| p.ping.map(|ms| (ms, p.loss.unwrap_or(0))))
+                    .max_by_key(|(ms, _)| *ms)
+                {
+                    snap_mut.net_ping_ms = Some(best.0);
+                    snap_mut.net_loss_pct = Some(best.1);
+                }
+            }
             if snap_mut.fps.is_some() {
                 app.hardware.update_game_metrics(snap_mut.fps, snap_mut.larp_vram_mb);
             }

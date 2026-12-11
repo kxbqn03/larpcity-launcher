@@ -1,5 +1,5 @@
 --!strict
--- LarpCity 联机在线玩家列表、方位雷达与跨图一键传送服务端插件（按 END 键打开）
+-- LarpCity 联机在线玩家列表、实时延迟监控、方位雷达与跨图一键传送服务端插件（按 END 键打开，/net 开关右上角延迟浮条）
 
 local DIRS = { "正北", "东北", "正东", "东南", "正南", "西南", "正西", "西北" }
 
@@ -10,7 +10,12 @@ export type RosterEntry = {
 	x: number?,
 	y: number?,
 	z: number?,
+	ping: number?,
+	jitter: number?,
+	loss: number?,
 }
+
+local net_stats: { [number]: { ping: number, jitter: number, loss: number } } = {}
 
 local function round1(v: number): number
 	return math.floor(v * 10 + 0.5) / 10
@@ -19,6 +24,7 @@ end
 local function build_roster(): { RosterEntry }
 	local out: { RosterEntry } = {}
 	for _, p in players() do
+		local st = net_stats[p.id]
 		local entry: RosterEntry = {
 			id = p.id,
 			name = p.name,
@@ -28,6 +34,11 @@ local function build_roster(): { RosterEntry }
 			entry.x = round1(p.pos.x)
 			entry.y = round1(p.pos.y)
 			entry.z = round1(p.pos.z)
+		end
+		if st then
+			entry.ping = st.ping
+			entry.jitter = st.jitter
+			entry.loss = st.loss
 		end
 		table.insert(out, entry)
 	end
@@ -47,7 +58,7 @@ local last_sig = ""
 local function roster_sig(roster: { RosterEntry }): string
 	local parts: { string } = {}
 	for _, r in roster do
-		table.insert(parts, tostring(r.id) .. ":" .. r.name .. ":" .. tostring(r.zone))
+		table.insert(parts, string.format("%d:%s:%d:%d:%d", r.id, r.name, r.zone, r.ping or -1, r.loss or 0))
 	end
 	return table.concat(parts, "|")
 end
@@ -59,7 +70,7 @@ local function broadcast_roster(force_store: boolean)
 	end
 	local sig = roster_sig(roster)
 	local t = now()
-	if force_store or sig ~= last_sig or (t - last_store_at >= 3.0) then
+	if force_store or (sig ~= last_sig and t - last_store_at >= 2.0) or (t - last_store_at >= 2.5) then
 		store.set("online", roster)
 		last_sig = sig
 		last_store_at = t
@@ -146,6 +157,17 @@ local function do_goto(src: number, target_id: number)
 	notice(target.id, string.format("%s (#%d) 正在传送到你身边", me.name, src))
 end
 
+net.on("playerlist:ping", function(src: number, seq: any, t0: any)
+	net.emit(src, "playerlist:pong", seq, t0)
+end)
+
+net.on("playerlist:rtt", function(src: number, ping: any, jitter: any, loss: any)
+	local p = math.clamp(math.floor((tonumber(ping) or 0) + 0.5), 0, 9999)
+	local j = math.clamp(math.floor((tonumber(jitter) or 0) + 0.5), 0, 9999)
+	local l = math.clamp(math.floor((tonumber(loss) or 0) + 0.5), 0, 100)
+	net_stats[src] = { ping = p, jitter = j, loss = l }
+end)
+
 net.on("playerlist:req", function(src: number)
 	net.emit(src, "playerlist:sync", build_roster())
 end)
@@ -162,7 +184,8 @@ local function handle_find(src: number)
 	if src == 0 then
 		local parts: { string } = {}
 		for _, r in roster do
-			table.insert(parts, string.format("#%d %s(分线%d)", r.id, r.name, r.zone))
+			local ps = if r.ping ~= nil then string.format(" %dms", r.ping) else ""
+			table.insert(parts, string.format("#%d %s(分线%d%s)", r.id, r.name, r.zone, ps))
 		end
 		return print("在线 " .. tostring(#parts) .. " 人: " .. table.concat(parts, ", "))
 	end
@@ -170,18 +193,19 @@ local function handle_find(src: number)
 	if not me then
 		return
 	end
-	chat_sys(src, string.format("当前房间在线 %d 人（按 END 键打开可视化列表并回车传送）：", #roster))
+	chat_sys(src, string.format("当前房间在线 %d 人（按 END 键打开可视化列表与延迟监测）：", #roster))
 	for _, r in roster do
+		local ptag = if r.ping ~= nil then string.format(" [%dms]", r.ping) else ""
 		if r.id == src then
-			chat_sys(src, string.format("  #%d %s [我 · 分线%d]", r.id, r.name, r.zone))
+			chat_sys(src, string.format("  #%d %s [我 · 分线%d]%s", r.id, r.name, r.zone, ptag))
 		elseif r.zone ~= (me.zone or 0) then
 			local ztag = if r.zone == 1 then "故事分线1" else ("分线" .. tostring(r.zone))
-			chat_sys(src, string.format("  #%d %s [%s · 不可见]", r.id, r.name, ztag))
+			chat_sys(src, string.format("  #%d %s [%s · 不可见]%s", r.id, r.name, ztag, ptag))
 		elseif me.pos and r.x and r.y then
 			local dd = format_dir_dist(me.pos.x, me.pos.y, r.x, r.y)
-			chat_sys(src, string.format("  #%d %s · %s  (输入 /goto #%d 传送)", r.id, r.name, dd, r.id))
+			chat_sys(src, string.format("  #%d %s · %s%s  (输入 /goto #%d 传送)", r.id, r.name, dd, ptag, r.id))
 		else
-			chat_sys(src, string.format("  #%d %s · 坐标同步中", r.id, r.name))
+			chat_sys(src, string.format("  #%d %s · 坐标同步中%s", r.id, r.name, ptag))
 		end
 	end
 end
@@ -201,8 +225,8 @@ local function handle_goto(src: number, args: { string })
 	do_goto(src, tid)
 end
 
-register_command("find", handle_find, { help = "查看好友实时距离与方位: /find" })
-register_command("who", handle_find, { help = "同 /find（查看在线玩家方位）" })
+register_command("find", handle_find, { help = "查看好友实时距离、方位与延迟: /find" })
+register_command("who", handle_find, { help = "同 /find（查看在线玩家方位与延迟）" })
 register_command("goto", handle_goto, { help = "一键传送到好友身边: /goto <名字或#ID>" })
 register_command("to", handle_goto, { help = "同 /goto（传送找好友）" })
 
@@ -219,12 +243,13 @@ on("player_joined", function(p)
 	broadcast_roster(true)
 	set_timeout(2500, function()
 		if player(p.id) then
-			notice(p.id, "提示：按 END 键弹出在线玩家列表（↑↓选人、Enter 一键传送），聊天输入 /find 查方位")
+			notice(p.id, "提示：按 END 键弹出玩家列表与延迟，输入 /net 开关右上角常驻延迟浮条，/find 查方位")
 		end
 	end)
 end)
 
-on("player_left", function()
+on("player_left", function(p)
+	net_stats[p.id] = nil
 	broadcast_roster(true)
 end)
 

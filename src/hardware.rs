@@ -17,6 +17,8 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
     DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1, IDXGIAdapter3, IDXGIFactory1,
 };
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
@@ -978,6 +980,60 @@ fn read_ram_usage() -> (f64, f64, f64) {
     )
 }
 
+struct NetTrafficTracker {
+    prev_in: u64,
+    prev_out: u64,
+    prev_at: Option<Instant>,
+}
+
+impl NetTrafficTracker {
+    fn new() -> Self {
+        Self {
+            prev_in: 0,
+            prev_out: 0,
+            prev_at: None,
+        }
+    }
+
+    fn sample_kbps(&mut self) -> (Option<f64>, Option<f64>) {
+        let mut table_ptr: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if unsafe { GetIfTable2(&mut table_ptr) }.is_err() || table_ptr.is_null() {
+            return (None, None);
+        }
+        let mut total_in = 0u64;
+        let mut total_out = 0u64;
+        unsafe {
+            let num = (*table_ptr).NumEntries as usize;
+            let rows = std::slice::from_raw_parts((*table_ptr).Table.as_ptr(), num);
+            for row in rows {
+                if row.OperStatus != IfOperStatusUp || row.Type == 24 || row.Type == 131 {
+                    continue;
+                }
+                total_in = total_in.saturating_add(row.InOctets);
+                total_out = total_out.saturating_add(row.OutOctets);
+            }
+            FreeMibTable(table_ptr as *const c_void);
+        }
+        let now = Instant::now();
+        let res = if let Some(prev) = self.prev_at {
+            let dt = now.duration_since(prev).as_secs_f64();
+            if dt >= 0.2 {
+                let d_in = total_in.saturating_sub(self.prev_in) as f64;
+                let d_out = total_out.saturating_sub(self.prev_out) as f64;
+                (Some(d_in / dt / 1024.0), Some(d_out / dt / 1024.0))
+            } else {
+                (None, None)
+            }
+        } else {
+            (Some(0.0), Some(0.0))
+        };
+        self.prev_in = total_in;
+        self.prev_out = total_out;
+        self.prev_at = Some(now);
+        res
+    }
+}
+
 struct CollectorInner {
     initialized: bool,
     cpu_name: String,
@@ -986,6 +1042,7 @@ struct CollectorInner {
     prev_kernel: u64,
     prev_user: u64,
     has_prev_cpu: bool,
+    net_tracker: NetTrafficTracker,
     nvml: Option<NvmlReader>,
     adl: Option<AdlReader>,
     dxgi_vram: Option<DxgiVramProber>,
@@ -1002,6 +1059,7 @@ impl CollectorInner {
             prev_kernel: 0,
             prev_user: 0,
             has_prev_cpu: false,
+            net_tracker: NetTrafficTracker::new(),
             nvml: None,
             adl: None,
             dxgi_vram: None,
@@ -1061,6 +1119,7 @@ impl CollectorInner {
         self.ensure_initialized();
         let cpu_util_pct = self.read_cpu_util_pct();
         let (ram_used_gb, ram_total_gb, ram_util_pct) = read_ram_usage();
+        let (net_down_kbps, net_up_kbps) = self.net_tracker.sample_kbps();
 
         let mut snap = TelemetrySnapshot {
             cpu_name: self.cpu_name.clone(),
@@ -1073,6 +1132,8 @@ impl CollectorInner {
             ram_util_pct,
             fps: game_fps,
             larp_vram_mb: game_vram_mb,
+            net_down_kbps,
+            net_up_kbps,
             ..Default::default()
         };
 

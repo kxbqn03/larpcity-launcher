@@ -1,9 +1,12 @@
 --!strict
--- LarpCity 联机在线玩家列表与传送雷达（按 END 键开关）
--- 支持实时方位与距离、不同分线/故事模式隔离提示、方向键选择并回车一键跨图传送。
+-- LarpCity 联机实时网络延迟监测、在线玩家列表与传送雷达（右上角常驻延迟浮条 + END 键列表 + /net 开关）
 
-local COLUMNS = 56
+local COLUMNS = 60
+local MINI_COLS = 46
 local PAGE = 10
+local PROBE_INTERVAL = 2.0
+local PROBE_TIMEOUT = 4.0
+local PROBE_WINDOW = 15
 local DIRS = { "正北", "东北", "正东", "东南", "正南", "西南", "正西", "西北" }
 
 type Entry = {
@@ -13,13 +16,29 @@ type Entry = {
 	x: number?,
 	y: number?,
 	z: number?,
+	ping: number?,
+	jitter: number?,
+	loss: number?,
 }
 
 local roster: { Entry } = {}
 local open = false
 local selected = 1
-local shown = false
+local shown_hud = false
 local last_draw = -1.0
+
+-- 网络延迟 / 抖动 / 丢包探测状态
+local mini_net = true
+local probe_seq = 0
+local last_probe_at = -10.0
+local last_mini_draw = -1.0
+local pending_probes: { [number]: number } = {}
+local recent_results: { boolean } = {}
+local cur_ping: number? = nil
+local cur_jitter = 0
+local cur_loss = 0
+local min_ping: number? = nil
+local max_ping: number? = nil
 
 local function char_width(code: number): number
 	if code < 32 then
@@ -66,12 +85,44 @@ local function fit_width(text: string, max_cols: number): string
 	return table.concat(parts)
 end
 
+local function ping_tone(ms: number?, loss: number): string
+	if (ms ~= nil and ms > 180) or loss > 5 then
+		return "red"
+	elseif (ms ~= nil and ms >= 80) or loss > 0 then
+		return "warn"
+	end
+	return "good"
+end
+
+local function push_probe_result(ok: boolean)
+	table.insert(recent_results, ok)
+	while #recent_results > PROBE_WINDOW do
+		table.remove(recent_results, 1)
+	end
+	local lost = 0
+	for _, v in recent_results do
+		if not v then
+			lost += 1
+		end
+	end
+	if #recent_results > 0 then
+		cur_loss = math.floor((lost * 100) / #recent_results + 0.5)
+	else
+		cur_loss = 0
+	end
+end
+
+local function net_summary_text(): string
+	local p_txt = if cur_ping ~= nil then string.format("%dms", cur_ping) else "测速中..."
+	return string.format("NET %s · 抖动 %dms · 丢包 %d%%", p_txt, cur_jitter, cur_loss)
+end
+
 local function format_rel(ax: number, ay: number, bx: number, by: number): (string, string)
 	local dx = bx - ax
 	local dy = by - ay
 	local dist = math.sqrt(dx * dx + dy * dy)
 	if dist < 15 then
-		return string.format("就在身旁 %dm", math.floor(dist + 0.5)), "good"
+		return string.format("身旁 %dm", math.floor(dist + 0.5)), "good"
 	end
 	local deg = (math.deg(math.atan2(dx, dy)) + 360) % 360
 	local idx = (math.floor((deg + 22.5) / 45) % 8) + 1
@@ -89,6 +140,30 @@ local function find_entry(id: number): Entry?
 		end
 	end
 	return nil
+end
+
+local function draw_mini_net()
+	if open or not mini_net then
+		return
+	end
+	local count = if #roster > 0 then #roster else #players()
+	local left_txt = net_summary_text()
+	local right_txt = string.format("%d人 [END]", count)
+	local tone = ping_tone(cur_ping, cur_loss)
+	local rcol = math.max(str_width(left_txt) + 2, MINI_COLS - str_width(right_txt) - 1)
+	local rows: { any } = {
+		{
+			band = "plain",
+			spans = {
+				{ 0, left_txt, tone },
+				{ rcol, right_txt, "dim" },
+			},
+		},
+	}
+	if ui.show("hud", MINI_COLS, rows) then
+		shown_hud = true
+	end
+	last_mini_draw = now()
 end
 
 local function draw()
@@ -114,12 +189,24 @@ local function draw()
 	local title_left = string.format("在线玩家 (%d人) · END键", total)
 	local title_right = "↑↓选人 Enter传送 Esc关"
 	local right_col = math.max(str_width(title_left) + 2, COLUMNS - str_width(title_right) - 1)
+	local p_txt = if cur_ping ~= nil then string.format("%dms", cur_ping) else "测速中..."
+	local mini_hint = if mini_net then "[H隐藏浮条]" else "[H显示浮条]"
+	local net_line = string.format("本机延迟: %s · 抖动 %dms · 丢包 %d%%", p_txt, cur_jitter, cur_loss)
+	local net_rcol = math.max(str_width(net_line) + 2, COLUMNS - str_width(mini_hint) - 1)
+
 	local rows: { any } = {
 		{
 			band = "title",
 			spans = {
 				{ 0, title_left, "heading" },
 				{ right_col, title_right, "dim" },
+			},
+		},
+		{
+			band = "head",
+			spans = {
+				{ 0, net_line, ping_tone(cur_ping, cur_loss) },
+				{ net_rcol, mini_hint, "dim" },
 			},
 		},
 	}
@@ -141,22 +228,31 @@ local function draw()
 
 			local right_text = ""
 			local right_tone = "dim"
+			local p_ms = if is_me then cur_ping else e.ping
+			local p_suffix = if p_ms ~= nil then string.format(" · %dms", p_ms) else ""
+
 			if is_me then
 				local ztext = if e.zone == 1 then "故事分线1" elseif e.zone == 0 then "主位面" else ("分线" .. tostring(e.zone))
-				right_text = "(我) [" .. ztext .. "]"
+				right_text = "(我) [" .. ztext .. "]" .. p_suffix
 				right_tone = "accent"
 			elseif e.zone ~= my_zone then
 				local ztext = if e.zone == 1 then "故事分线1" elseif e.zone == 0 then "主位面" else ("分线" .. tostring(e.zone))
-				right_text = "[" .. ztext .. " · 不可见]"
+				right_text = "[" .. ztext .. " · 不可见]" .. p_suffix
 				right_tone = "warn"
 			else
 				local local_p = player(e.id)
 				local tx: number? = if local_p and local_p.pos then local_p.pos.x else e.x
 				local ty: number? = if local_p and local_p.pos then local_p.pos.y else e.y
 				if mx and my and tx and ty then
-					right_text, right_tone = format_rel(mx, my, tx, ty)
+					local rel, rel_tone = format_rel(mx, my, tx, ty)
+					right_text = rel .. p_suffix
+					if p_ms ~= nil and (p_ms > 180 or (e.loss or 0) > 5) then
+						right_tone = "red"
+					else
+						right_tone = rel_tone
+					end
 				else
-					right_text = "坐标同步中..."
+					right_text = "坐标同步中" .. p_suffix
 					right_tone = "dim"
 				end
 			end
@@ -178,11 +274,12 @@ local function draw()
 	local page_txt = if total > 0 then string.format("%d/%d ", selected, total) else ""
 	table.insert(rows, {
 		band = "plain",
-		spans = { { 0, page_txt .. "R刷新 · /find查方位 · /goto #ID 跨图传送", "dim" } },
+		spans = { { 0, page_txt .. "R刷新 · /net延迟浮条 · /find查方位 · /goto #ID", "dim" } },
 	})
 
-	ui.show("hud", COLUMNS, rows)
-	shown = true
+	if ui.show("hud", COLUMNS, rows) then
+		shown_hud = true
+	end
 	last_draw = now()
 end
 
@@ -192,11 +289,42 @@ local function set_open(on: boolean)
 	if on then
 		net.emit("playerlist:req")
 		draw()
-	elseif shown then
+	elseif mini_net then
+		draw_mini_net()
+	elseif shown_hud then
 		ui.hide("hud")
-		shown = false
+		shown_hud = false
 	end
 end
+
+net.on("playerlist:pong", function(seq: any, t0: any)
+	local s = tonumber(seq)
+	if s == nil or pending_probes[s] == nil then
+		return
+	end
+	pending_probes[s] = nil
+	local start_t = tonumber(t0) or now()
+	local rtt = math.max(1, math.floor((now() - start_t) * 1000 + 0.5))
+	if cur_ping ~= nil then
+		cur_jitter = math.floor(cur_jitter * 0.7 + math.abs(rtt - cur_ping) * 0.3 + 0.5)
+	else
+		cur_jitter = 0
+	end
+	cur_ping = rtt
+	if min_ping == nil or rtt < min_ping then
+		min_ping = rtt
+	end
+	if max_ping == nil or rtt > max_ping then
+		max_ping = rtt
+	end
+	push_probe_result(true)
+	net.emit("playerlist:rtt", rtt, cur_jitter, cur_loss)
+	if open then
+		draw()
+	elseif mini_net then
+		draw_mini_net()
+	end
+end)
 
 net.on("playerlist:sync", function(list: any)
 	if type(list) ~= "table" then
@@ -212,6 +340,9 @@ net.on("playerlist:sync", function(list: any)
 				x = tonumber(item.x),
 				y = tonumber(item.y),
 				z = tonumber(item.z),
+				ping = tonumber(item.ping),
+				jitter = tonumber(item.jitter),
+				loss = tonumber(item.loss),
 			})
 		end
 	end
@@ -223,6 +354,8 @@ net.on("playerlist:sync", function(list: any)
 	end
 	if open then
 		draw()
+	elseif mini_net then
+		draw_mini_net()
 	end
 end)
 
@@ -242,20 +375,70 @@ register_command("plist", function()
 	set_open(not open)
 end, { help = "开关在线玩家列表与传送雷达 (同 END 键)" })
 
+register_command("net", function()
+	mini_net = not mini_net
+	if not open then
+		if mini_net then
+			draw_mini_net()
+		elseif shown_hud then
+			ui.hide("hud")
+			shown_hud = false
+		end
+	else
+		draw()
+	end
+	local p_txt = if cur_ping ~= nil then string.format("%dms (最低%dms/最高%dms)", cur_ping, min_ping or cur_ping, max_ping or cur_ping) else "测速中"
+	ui.notify(
+		string.format(
+			"网络监控浮条已%s · 当前 %s · 抖动 %dms · 丢包 %d%%",
+			if mini_net then "开启" else "隐藏",
+			p_txt,
+			cur_jitter,
+			cur_loss
+		),
+		4000
+	)
+end, { help = "开关右上角实时延迟/丢包浮条并查看网络详情: /net" })
+
 on("tick", function()
+	local t = now()
+	-- 定时探测端到端 SixM 网络延迟与丢包
+	if t - last_probe_at >= PROBE_INTERVAL then
+		last_probe_at = t
+		probe_seq += 1
+		pending_probes[probe_seq] = t
+		net.emit("playerlist:ping", probe_seq, t)
+	end
+	for seq, sent_t in pending_probes do
+		if t - sent_t >= PROBE_TIMEOUT then
+			pending_probes[seq] = nil
+			push_probe_result(false)
+			net.emit("playerlist:rtt", cur_ping or 999, cur_jitter, cur_loss)
+		end
+	end
+
 	if input.pressed("end") then
 		set_open(not open)
 		return
 	end
 	if not open then
+		if mini_net and t - last_mini_draw >= 1.0 then
+			draw_mini_net()
+		end
 		return
 	end
 	if input.pressed("escape") then
 		return set_open(false)
 	end
+	if input.pressed("h") then
+		mini_net = not mini_net
+		ui.notify(if mini_net then "已开启右上角常驻延迟浮条" else "已隐藏右上角延迟浮条", 2000)
+		draw()
+		return
+	end
 	if input.pressed("r") then
 		net.emit("playerlist:req")
-		ui.notify("正在刷新在线玩家列表...", 1500)
+		ui.notify("正在刷新在线玩家列表与延迟...", 1500)
 		return
 	end
 	local n = #roster
@@ -283,7 +466,7 @@ on("tick", function()
 			end
 		end
 	end
-	if now() - last_draw >= 0.5 then
+	if t - last_draw >= 0.5 then
 		draw()
 	end
 end)
@@ -293,8 +476,8 @@ on("resource_stopping", function()
 		open = false
 		input.capture(false)
 	end
-	if shown then
+	if shown_hud then
 		ui.hide("hud")
-		shown = false
+		shown_hud = false
 	end
 end)

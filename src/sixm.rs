@@ -61,6 +61,12 @@ pub struct OnlinePlayerInfo {
     pub y: Option<f64>,
     #[serde(default)]
     pub z: Option<f64>,
+    #[serde(default)]
+    pub ping: Option<u32>,
+    #[serde(default)]
+    pub jitter: Option<u32>,
+    #[serde(default)]
+    pub loss: Option<u32>,
 }
 
 fn tag_regex() -> &'static Regex {
@@ -2426,6 +2432,8 @@ mod tests {
         let pl_cli = fs::read_to_string(pl_dir.join("client.luau")).unwrap();
         assert!(pl_cli.contains(r#"input.pressed("end")"#));
         assert!(pl_cli.contains(r#"ui.show("hud""#));
+        assert!(pl_cli.contains("playerlist:ping"));
+        assert!(pl_cli.contains(r#"register_command("net""#));
 
         let peds_cli = fs::read_to_string(peds_dir.join("client.luau")).unwrap();
         assert!(peds_cli.contains("载具列表"));
@@ -2433,7 +2441,7 @@ mod tests {
 
         fs::write(
             pl_dir.join("store.json"),
-            r#"{"online":[{"id":2,"name":"好友B","zone":0,"x":10.5,"y":20.0,"z":5.0},{"id":1,"name":"房主A","zone":1}]}"#,
+            r#"{"online":[{"id":2,"name":"好友B","zone":0,"x":10.5,"y":20.0,"z":5.0,"ping":145,"jitter":12,"loss":2},{"id":1,"name":"房主A","zone":1}]}"#,
         )
         .unwrap();
         let snap = mgr.read_online_players_snapshot();
@@ -2443,6 +2451,8 @@ mod tests {
         assert_eq!(snap[0].zone, 1);
         assert_eq!(snap[1].id, 2);
         assert_eq!(snap[1].x, Some(10.5));
+        assert_eq!(snap[1].ping, Some(145));
+        assert_eq!(snap[1].loss, Some(2));
 
         let _ = fs::remove_dir_all(&tmp);
     }

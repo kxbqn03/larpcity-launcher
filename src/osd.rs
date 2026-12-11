@@ -797,12 +797,60 @@ fn format_bar_segments(snap: &TelemetrySnapshot) -> Vec<(String, Rgb)> {
     );
     let ram_col = Rgb::from_hex(0xE2E8F0);
 
-    vec![
+    let mut segs = vec![
         (fps_text, fps_col),
         (gpu_text, gpu_col),
         (cpu_text, cpu_col),
         (ram_text, ram_col),
-    ]
+    ];
+    if let Some(net_seg) = format_net_bar_segment(snap) {
+        segs.push(net_seg);
+    }
+    segs
+}
+
+fn ping_color(ping_ms: Option<u32>, loss_pct: Option<u32>) -> Rgb {
+    let ms = ping_ms.unwrap_or(0);
+    let loss = loss_pct.unwrap_or(0);
+    if ms > 180 || loss > 5 {
+        Rgb::from_hex(0xFB7185)
+    } else if ms >= 80 || loss > 0 {
+        Rgb::from_hex(0xFBBF24)
+    } else {
+        Rgb::from_hex(0x34D399)
+    }
+}
+
+fn format_kbps(kbps: f64) -> String {
+    if kbps >= 1024.0 {
+        format!("{:.1}M", kbps / 1024.0)
+    } else {
+        format!("{:.0}K", kbps.max(0.0))
+    }
+}
+
+fn format_net_bar_segment(snap: &TelemetrySnapshot) -> Option<(String, Rgb)> {
+    let down = snap.net_down_kbps.map(format_kbps);
+    let up = snap.net_up_kbps.map(format_kbps);
+    let speed = match (down, up) {
+        (Some(d), Some(u)) => format!(" ↓{d} ↑{u}"),
+        _ => String::new(),
+    };
+    if let Some(ms) = snap.net_ping_ms {
+        let loss_str = snap
+            .net_loss_pct
+            .filter(|&l| l > 0)
+            .map(|l| format!(" 丢{l}%"))
+            .unwrap_or_default();
+        Some((
+            format!("NET {ms}ms{loss_str}{speed}"),
+            ping_color(Some(ms), snap.net_loss_pct),
+        ))
+    } else if !speed.is_empty() {
+        Some((format!("NET{speed}"), Rgb::from_hex(0x38BDF8)))
+    } else {
+        None
+    }
 }
 
 fn render_state_to_argb_buffer(state: &OsdState) -> Option<(i32, i32, Vec<u32>)> {
@@ -913,7 +961,7 @@ fn render_card_layout(
     snap: &TelemetrySnapshot,
 ) -> Option<(i32, i32, Vec<u32>)> {
     let width = 264i32;
-    let height = 216i32;
+    let height = 258i32;
     let pad_x = 14i32;
     let inner_w = width - pad_x * 2;
 
@@ -998,6 +1046,32 @@ fn render_card_layout(
         .map(|w| format!("封装功耗 {:.0}W", w))
         .unwrap_or_else(|| snap.cpu_name.clone());
 
+    let net_val = match snap.net_ping_ms {
+        Some(ms) => {
+            if let Some(loss) = snap.net_loss_pct.filter(|&l| l > 0) {
+                format!("{ms} ms · 丢包 {loss}%")
+            } else {
+                format!("{ms} ms · 联机中")
+            }
+        }
+        None => {
+            if let (Some(d), Some(u)) = (snap.net_down_kbps, snap.net_up_kbps) {
+                format!("↓{} ↑{}", format_kbps(d), format_kbps(u))
+            } else {
+                "待机".to_string()
+            }
+        }
+    };
+    let net_val_col = if snap.net_ping_ms.is_some() {
+        ping_color(snap.net_ping_ms, snap.net_loss_pct)
+    } else {
+        Rgb::from_hex(0x38BDF8)
+    };
+    let net_sub = match (snap.net_down_kbps, snap.net_up_kbps) {
+        (Some(d), Some(u)) => format!("下行 {}/s · 上行 {}/s", format_kbps(d), format_kbps(u)),
+        _ => "聊天输入 /net 开关游戏内延迟浮条".to_string(),
+    };
+
     let rows = [
         Row {
             label: "FPS",
@@ -1030,6 +1104,14 @@ fn render_card_layout(
             val_col: Rgb::from_hex(0xFFFFFF),
             sub: format!("系统内存占用 {:.0}%", snap.ram_util_pct),
             bar: Some((snap.ram_util_pct, Rgb::from_hex(0x34D399))),
+        },
+        Row {
+            label: "NET",
+            label_col: Rgb::from_hex(0x38BDF8),
+            val: net_val,
+            val_col: net_val_col,
+            sub: net_sub,
+            bar: None,
         },
     ];
 

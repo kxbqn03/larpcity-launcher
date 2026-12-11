@@ -185,6 +185,10 @@ pub struct TelemetrySnapshot {
     pub ram_util_pct: f64,
     pub fps: Option<f64>,
     pub larp_vram_mb: Option<f64>,
+    pub net_down_kbps: Option<f64>,
+    pub net_up_kbps: Option<f64>,
+    pub net_ping_ms: Option<u32>,
+    pub net_loss_pct: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
