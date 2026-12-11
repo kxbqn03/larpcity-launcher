@@ -86,6 +86,10 @@ pub struct LauncherConfig {
     pub playit_auto_start: bool,
     #[serde(default)]
     pub room_password: String,
+    #[serde(default)]
+    pub custom_cache_dir: String,
+    #[serde(default)]
+    pub custom_list_url: String,
     pub extra_env: BTreeMap<String, String>,
     #[serde(flatten)]
     pub unknown_fields: BTreeMap<String, Value>,
@@ -150,6 +154,8 @@ impl Default for LauncherConfig {
             sixm_server_port: 30120,
             playit_auto_start: false,
             room_password: String::new(),
+            custom_cache_dir: String::new(),
+            custom_list_url: String::new(),
             extra_env: BTreeMap::new(),
             unknown_fields: BTreeMap::new(),
         }
@@ -323,4 +329,35 @@ pub struct SixmServerConfig {
     pub list_url: String,
     pub public_addr: String,
     pub players_max: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineCacheCandidate {
+    pub cache_dir: String,
+    pub larp_dir: String,
+    pub source_version: String,
+    pub blobs_dir_count: usize,
+    pub drawn_pipelines: usize,
+    pub pipelines_bin_mb: f64,
+    pub dstorage_mb: f64,
+    pub has_shaders: bool,
+    pub is_warm: bool,
+    pub modified_at: String,
+    pub score: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineCacheStatus {
+    pub active_cache_dir: String,
+    pub is_custom: bool,
+    pub is_warm: bool,
+    pub blobs_dir_count: usize,
+    pub drawn_pipelines: usize,
+    pub pipelines_bin_mb: f64,
+    pub dstorage_mb: f64,
+    pub has_shaders: bool,
+    pub source_version: String,
+    pub candidates: Vec<PipelineCacheCandidate>,
 }

@@ -253,12 +253,26 @@ impl SixMLocalBridge {
         })
         .to_string();
 
-        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
+        let parsed_lan = lan_ip.trim().parse::<std::net::Ipv4Addr>().ok().filter(|ip| is_valid_lan_ipv4(*ip));
+        let sock_res = if let Some(v4) = parsed_lan {
+            UdpSocket::bind((v4, 0)).or_else(|_| UdpSocket::bind("0.0.0.0:0"))
+        } else {
+            UdpSocket::bind("0.0.0.0:0")
+        };
+
+        if let Ok(sock) = sock_res {
             let _ = sock.set_broadcast(true);
             let _ = sock.send_to(
                 payload.as_bytes(),
                 SocketAddr::from(([255, 255, 255, 255], LAN_BEACON_PORT)),
             );
+            if let Some(v4) = parsed_lan {
+                let o = v4.octets();
+                let _ = sock.send_to(
+                    payload.as_bytes(),
+                    SocketAddr::from(([o[0], o[1], o[2], 255], LAN_BEACON_PORT)),
+                );
+            }
         }
     }
 
@@ -339,11 +353,34 @@ impl SixMLocalBridge {
             return;
         }
         fav.addr = addr.clone();
-        if fav.name.trim().is_empty() {
-            fav.name = format!("好友房间 ({addr})");
-        }
 
         if let Ok(mut guard) = self.state.lock() {
+            let existing = guard
+                .favorites
+                .iter()
+                .find(|f| f.addr.eq_ignore_ascii_case(&addr))
+                .cloned();
+            if fav.name.trim().is_empty() {
+                fav.name = existing
+                    .as_ref()
+                    .map(|e| e.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| format!("好友房间 ({addr})"));
+            } else if fav.name.starts_with("直连房间 (") || fav.name.starts_with("好友房间 (") {
+                if let Some(ref ex) = existing
+                    && !ex.name.trim().is_empty()
+                    && !ex.name.starts_with("直连房间 (")
+                    && !ex.name.starts_with("好友房间 (")
+                {
+                    fav.name = ex.name.clone();
+                }
+            }
+            if fav.fingerprint.trim().is_empty()
+                && let Some(ref ex) = existing
+                && !ex.fingerprint.trim().is_empty()
+            {
+                fav.fingerprint = ex.fingerprint.clone();
+            }
             guard
                 .favorites
                 .retain(|f| !f.addr.eq_ignore_ascii_case(&addr));
@@ -646,6 +683,27 @@ fn handle_http_client(mut stream: TcpStream, state: Arc<Mutex<BridgeState>>) {
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body_bytes);
     let _ = stream.flush();
+}
+
+/// Parses normalized `join <addr> <fp>` or `connect <addr>` into `(addr, fp)` for auto-favoriting, skipping loopback targets.
+pub fn parse_join_cmd_for_favorite(cmd: &str) -> Option<(String, String)> {
+    let mut parts = cmd.split_whitespace();
+    let verb = parts.next()?.to_ascii_lowercase();
+    if verb != "join" && verb != "connect" {
+        return None;
+    }
+    let addr = parts.next()?.trim().to_string();
+    if addr.is_empty() {
+        return None;
+    }
+    let host_low = split_host_from_join(&addr)
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if host_low == "127.0.0.1" || host_low == "localhost" || host_low == "::1" || host_low == "0.0.0.0" {
+        return None;
+    }
+    let fp = parts.next().unwrap_or("").trim().to_string();
+    Some((addr, fp))
 }
 
 /// Rejects loopback, APIPA (169.254.0.0/16), unspecified, and Clash/Mihomo TUN fake-IP (198.18.0.0/15).
@@ -966,5 +1024,20 @@ mod tests {
         assert_eq!(list[0].join_address, "103.151.173.197:30120");
         assert_eq!(list[0].players, vec!["Alice", "Bob"]);
         assert_eq!(list[0].fingerprint, "2036e6526776da95");
+    }
+
+    #[test]
+    fn test_parse_join_cmd_for_favorite() {
+        assert_eq!(
+            parse_join_cmd_for_favorite("join lr-magnets.tun.ply.gg:59507 abc123"),
+            Some(("lr-magnets.tun.ply.gg:59507".to_string(), "abc123".to_string()))
+        );
+        assert_eq!(
+            parse_join_cmd_for_favorite("connect 147.185.221.220:59507"),
+            Some(("147.185.221.220:59507".to_string(), String::new()))
+        );
+        assert_eq!(parse_join_cmd_for_favorite("connect 127.0.0.1:30120"), None);
+        assert_eq!(parse_join_cmd_for_favorite("connect [::1]:30120"), None);
+        assert_eq!(parse_join_cmd_for_favorite("invalid cmd"), None);
     }
 }

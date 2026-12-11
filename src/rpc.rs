@@ -20,7 +20,8 @@ use crate::adaptive::{
     save_dyn_items, sync_concrete_keys_to_settings_ini,
 };
 use crate::bridge::{
-    get_primary_lan_ipv4, get_public_ipv6_address, run_bridge_self_check, SixMLocalBridge,
+    get_primary_lan_ipv4, get_public_ipv6_address, parse_join_cmd_for_favorite,
+    run_bridge_self_check, SixMLocalBridge, SixmFavoriteServer,
 };
 use crate::config::{
     apply_universal_auto_preset, config_to_opt_state, detect_gpu_tier, load_unified,
@@ -29,10 +30,12 @@ use crate::config::{
 use crate::controls::{run_controls_roundtrip_self_test, ControlsIniManager, KEY_DEFS};
 use crate::fg_addons;
 use crate::game_runner::{
-    apply_nv_profile_1024, backup_saves_snapshot, check_nv_profile, compute_prewarm_pct,
-    count_disk_blobs, ensure_game_dir_auto_detected, export_saves_zip, import_saves_zip,
-    install_builtin_save, is_larp_running, list_saves, pack_logs_zip, parse_log_telemetry,
-    read_game_dir, read_larp_version_label, read_log_tail_shared, resolve_game_exe,
+    apply_nv_profile_1024, auto_bind_previous_pipeline_cache_if_cold, backup_saves_snapshot,
+    check_nv_profile, compute_prewarm_pct, count_disk_blobs_in_cache,
+    detect_previous_pipeline_caches, ensure_game_dir_auto_detected, export_saves_zip,
+    import_saves_zip, inspect_cache_dir, install_builtin_save, is_larp_running, list_saves,
+    normalize_cache_dir_selection, pack_logs_zip, parse_log_telemetry, read_game_dir,
+    read_larp_version_label, read_log_tail_shared, resolve_effective_cache_dir, resolve_game_exe,
     restore_save_snapshot, run_crash_diag_self_check, seed_builtin_save_if_needed,
     spawn_larp_process, stop_larp_processes, write_game_dir, BlobScanState,
 };
@@ -45,8 +48,8 @@ use crate::sixm::{run_sixm_self_check, start_server_process, SixMManager, SixmSe
 use crate::translator::ConfigTranslator;
 use crate::tunnel::{run_tunnel_self_check, SixMPublicTunnel};
 use crate::types::{
-    ControlsPayload, DynConfigItem, EventCallback, LauncherConfig, ReleaseDetail, ReleaseSummary,
-    SixmHotkeys, UpdateChannel,
+    ControlsPayload, DynConfigItem, EventCallback, LauncherConfig, PipelineCacheCandidate,
+    PipelineCacheStatus, ReleaseDetail, ReleaseSummary, SixmHotkeys, UpdateChannel,
 };
 use crate::version::{compare_version_tags, read_current_build_info, VersionManager};
 
@@ -82,6 +85,7 @@ pub struct AppCore {
     pub osd: Mutex<Option<Arc<OsdOverlay>>>,
     pub blob_scan: Arc<BlobScanState>,
     pub sync_blob_count: AtomicUsize,
+    pub pipeline_candidates: Mutex<Vec<PipelineCacheCandidate>>,
     pub releases: Mutex<Vec<ReleaseSummary>>,
     pub selected_detail: Mutex<Option<ReleaseDetail>>,
     pub launcher_update: Mutex<Option<self_update::LauncherUpdateInfo>>,
@@ -131,8 +135,20 @@ impl AppCore {
         let hero_slide_count = count_hero_slides(&larp_root);
         let exe_dir = crate::logger::resolve_exe_dir();
         let detected_game = ensure_game_dir_auto_detected(&larp_root, &exe_dir, false);
+        let auto_bound_cache = if !skip_bg {
+            auto_bind_previous_pipeline_cache_if_cold(&larp_root, &exe_dir, &mut cfg, false)
+        } else {
+            None
+        };
+        let effective_cache_dir = resolve_effective_cache_dir(&larp_root, &cfg.custom_cache_dir);
+        let initial_candidates =
+            detect_previous_pipeline_caches(&larp_root, &exe_dir, &effective_cache_dir, false);
         let blob_scan = Arc::new(BlobScanState::new());
-        let initial_blobs = if skip_bg { count_disk_blobs(&larp_root) } else { 0 };
+        let initial_blobs = if skip_bg {
+            count_disk_blobs_in_cache(&effective_cache_dir)
+        } else {
+            0
+        };
         let sixm_mgr = SixMManager::new(&larp_root);
 
         if !skip_bg {
@@ -141,13 +157,15 @@ impl AppCore {
             }
         }
         crate::logger::log_info(&format!(
-            "AppCore ready: gpu='{}', vram_mb={:.0}, gameDir='{}', sixm_installed={} ({}), saves={}",
+            "AppCore ready: gpu='{}', vram_mb={:.0}, gameDir='{}', cacheDir='{}' (auto_reused={}), sixm_installed={} ({}), saves={}",
             gpu,
             vram_mb,
             detected_game
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            effective_cache_dir.display(),
+            auto_bound_cache.is_some(),
             sixm_mgr.is_client_installed(),
             sixm_mgr.read_installed_client_tag(),
             list_saves(&larp_root).len()
@@ -166,6 +184,7 @@ impl AppCore {
             osd: Mutex::new(None),
             blob_scan,
             sync_blob_count: AtomicUsize::new(initial_blobs),
+            pipeline_candidates: Mutex::new(initial_candidates),
             releases: Mutex::new(Vec::new()),
             selected_detail: Mutex::new(None),
             launcher_update: Mutex::new(None),
@@ -291,19 +310,65 @@ impl AppCore {
         }));
         self.hardware.start();
 
-        // 2. Async blob scan & background full-drive game directory search if not yet bound
-        self.blob_scan.trigger_async_scan(
-            self.larp_root.clone(),
+        // 2. Async blob scan & background full-drive game directory / pipeline cache search if needed
+        let initial_cache_dir = {
+            let cfg_snap = self.cfg.lock().unwrap();
+            resolve_effective_cache_dir(&self.larp_root, &cfg_snap.custom_cache_dir)
+        };
+        self.blob_scan.trigger_async_scan_dir(
+            initial_cache_dir.clone(),
             true,
             Some(self.emit.clone()),
         );
+        if !inspect_cache_dir(&initial_cache_dir).is_warm {
+            let weak = Arc::downgrade(self);
+            thread::spawn(move || {
+                let Some(app) = weak.upgrade() else { return };
+                let exe_dir = crate::logger::resolve_exe_dir();
+                let mut cfg_snap = app.cfg.lock().unwrap().clone();
+                if let Some(best) = auto_bind_previous_pipeline_cache_if_cold(
+                    &app.larp_root,
+                    &exe_dir,
+                    &mut cfg_snap,
+                    true,
+                ) {
+                    {
+                        let mut g = app.cfg.lock().unwrap();
+                        g.custom_cache_dir = best.cache_dir.clone();
+                    }
+                    let eff = resolve_effective_cache_dir(&app.larp_root, &best.cache_dir);
+                    let candidates =
+                        detect_previous_pipeline_caches(&app.larp_root, &exe_dir, &eff, true);
+                    *app.pipeline_candidates.lock().unwrap() = candidates;
+                    app.blob_scan
+                        .trigger_async_scan_dir(eff, true, Some(app.emit.clone()));
+                    (app.emit)("stateSync", app.build_web_app_state());
+                    (app.emit)(
+                        "toast",
+                        json!(format!(
+                            "已自动检测到旧版管线缓存（{}），已零拷贝复用以减少重新编译",
+                            best.source_version
+                        )),
+                    );
+                } else {
+                    let candidates = detect_previous_pipeline_caches(
+                        &app.larp_root,
+                        &exe_dir,
+                        &initial_cache_dir,
+                        true,
+                    );
+                    *app.pipeline_candidates.lock().unwrap() = candidates;
+                    (app.emit)("stateSync", app.build_web_app_state());
+                }
+            });
+        }
         if resolve_game_exe(&self.larp_root).is_none() {
             let weak = Arc::downgrade(self);
             thread::spawn(move || {
                 let Some(app) = weak.upgrade() else { return };
                 let exe_dir = crate::logger::resolve_exe_dir();
                 if let Some(found) = ensure_game_dir_auto_detected(&app.larp_root, &exe_dir, true) {
-                    (app.emit)("state", app.build_web_app_state());
+                    (app.emit)("stateSync", app.build_web_app_state());
                     (app.emit)(
                         "toast",
                         json!(format!("已自动检测到游戏目录：{}", found.display())),
@@ -328,12 +393,17 @@ impl AppCore {
                     let _ = mgr.save_client_settings(&cs, Some(&bridge.base_url()));
                 }
             }
-            let proxy = core_clone
+            let (proxy, custom_list_url) = core_clone
                 .cfg
                 .lock()
-                .map(|c| c.update_proxy.clone())
+                .map(|c| (c.update_proxy.clone(), c.custom_list_url.clone()))
                 .unwrap_or_default();
-            let _ = bridge.refresh_remote_cache(&cs.api_url, Some(&proxy));
+            let list_url = if !custom_list_url.trim().is_empty() {
+                custom_list_url
+            } else {
+                cs.api_url.clone()
+            };
+            let _ = bridge.refresh_remote_cache(&list_url, Some(&proxy));
             if auto_check {
                 core_clone.silent_startup_update_check();
             } else {
@@ -495,10 +565,33 @@ impl AppCore {
             "尚未安装 SixM 客户端（更新页点击同步即可一键安装）".to_string()
         };
 
+        let effective_cache_dir = resolve_effective_cache_dir(&self.larp_root, &cfg.custom_cache_dir);
+        let cache_info = inspect_cache_dir(&effective_cache_dir);
+        let is_custom_cache = effective_cache_dir != self.larp_root.join("cache");
+        let cache_candidates = self.pipeline_candidates.lock().unwrap().clone();
+        let pipeline_cache_status = PipelineCacheStatus {
+            active_cache_dir: effective_cache_dir.to_string_lossy().into_owned(),
+            is_custom: is_custom_cache,
+            is_warm: cache_info.is_warm,
+            blobs_dir_count: cache_info.blobs_dir_count,
+            drawn_pipelines: cache_info.drawn_pipelines,
+            pipelines_bin_mb: cache_info.pipelines_bin_mb,
+            dstorage_mb: cache_info.dstorage_mb,
+            has_shaders: cache_info.has_shaders,
+            source_version: cache_info.source_version,
+            candidates: cache_candidates,
+        };
+        let (mp_remote_ok, mp_remote_status) = self.sixm_bridge.remote_status();
+
         json!({
             "versionLabel": version_label,
             "currentVersion": cur.version_tag,
             "gameDir": read_game_dir(&self.larp_root).unwrap_or_default(),
+            "pipelineCache": pipeline_cache_status,
+            "updateProxy": cfg.update_proxy,
+            "customListUrl": cfg.custom_list_url,
+            "mpRemoteOk": mp_remote_ok,
+            "mpRemoteStatus": mp_remote_status,
             "logFilePath": crate::logger::log_file_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
             "launcherVersion": self_update::LAUNCHER_VERSION,
             "launcherRepo": self_update::LAUNCHER_REPO,
@@ -1164,24 +1257,57 @@ impl AppCore {
             }
 
             "mp.refreshRooms" => {
-                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let (proxy, custom_list_url) = {
+                    let c = self.cfg.lock().unwrap();
+                    (c.update_proxy.clone(), c.custom_list_url.clone())
+                };
                 let cs = self.sixm_mgr.read_client_settings();
-                let _ = self.sixm_bridge.refresh_remote_cache(&cs.api_url, Some(&proxy));
+                let list_url = if !custom_list_url.trim().is_empty() {
+                    custom_list_url
+                } else {
+                    cs.api_url
+                };
+                let refresh_res = self.sixm_bridge.refresh_remote_cache(&list_url, Some(&proxy));
                 let rooms = self.sixm_bridge.list_rooms();
+                let msg = match refresh_res {
+                    Ok(remote_count) => {
+                        format!("已刷新 {} 个房间（含公网 {} 台）", rooms.len(), remote_count)
+                    }
+                    Err(_) if rooms.is_empty() => {
+                        "公网大厅直连超时（国内访问 vercel.app 需代理），请开启代理后刷新，或直接粘贴好友房号加入"
+                            .to_string()
+                    }
+                    Err(_) => {
+                        format!(
+                            "公网大厅直连超时，当前显示 {} 个本地/收藏房间（开代理可刷新全球大厅）",
+                            rooms.len()
+                        )
+                    }
+                };
                 Ok(json!({
                     "ok": true,
                     "state": self.build_web_app_state(),
-                    "msg": format!("已刷新 {} 个房间", rooms.len())
+                    "msg": msg
                 }))
             }
 
             "mp.join" => {
                 let target = get_str("target", "");
                 let written = self.sixm_mgr.write_pending_join(&target)?;
+                if let Some((addr, fp)) = parse_join_cmd_for_favorite(&written) {
+                    self.sixm_bridge.save_favorite(SixmFavoriteServer {
+                        name: format!("好友房间 ({addr})"),
+                        addr,
+                        fingerprint: fp,
+                        story: false,
+                        description: "直连自动收藏（免刷大厅一键重连）".to_string(),
+                    });
+                }
                 let menu_key = self.sixm_mgr.read_client_settings().menu_key;
                 Ok(json!({
                     "ok": true,
-                    "msg": format!("已写入直连目标：{written}（启动游戏后自动直连或按 {menu_key} 打开）")
+                    "state": self.build_web_app_state(),
+                    "msg": format!("已写入直连目标：{written}（已自动收藏，启动游戏后自动直连或按 {menu_key} 打开）")
                 }))
             }
 
@@ -1849,6 +1975,175 @@ impl AppCore {
                 Ok(json!({ "ok": true, "msg": "已打开系统性能选项（高级 → 虚拟内存 → 更改）" }))
             }
 
+            "cache.autoDetect" => {
+                let exe_dir = crate::logger::resolve_exe_dir();
+                let mut cfg_snap = self.cfg.lock().unwrap().clone();
+                let cur_eff = resolve_effective_cache_dir(&self.larp_root, &cfg_snap.custom_cache_dir);
+                let cur_warm = inspect_cache_dir(&cur_eff).is_warm;
+                let candidates =
+                    detect_previous_pipeline_caches(&self.larp_root, &exe_dir, &cur_eff, true);
+                *self.pipeline_candidates.lock().unwrap() = candidates.clone();
+
+                let msg = if !cur_warm {
+                    if let Some(best) = candidates.iter().find(|c| c.is_warm) {
+                        cfg_snap.custom_cache_dir = best.cache_dir.clone();
+                        save_unified(&self.larp_root, &cfg_snap)?;
+                        *self.cfg.lock().unwrap() = cfg_snap;
+                        let new_eff = PathBuf::from(&best.cache_dir);
+                        let updated_candidates = detect_previous_pipeline_caches(
+                            &self.larp_root,
+                            &exe_dir,
+                            &new_eff,
+                            true,
+                        );
+                        *self.pipeline_candidates.lock().unwrap() = updated_candidates;
+                        self.blob_scan
+                            .trigger_async_scan_dir(new_eff, true, Some(self.emit.clone()));
+                        format!(
+                            "已自动检测并复用旧版管线缓存：{}（{} 条渲染管线 · 无需复制）",
+                            best.source_version, best.drawn_pipelines
+                        )
+                    } else {
+                        "未搜索到其他已预热的旧版管线缓存，可点「选择目录」手动指定旧版 Larp 文件夹"
+                            .to_string()
+                    }
+                } else if !candidates.is_empty() {
+                    format!(
+                        "当前管线缓存已就绪，另检测到 {} 个历史版本缓存可在下方切换",
+                        candidates.len()
+                    )
+                } else {
+                    self.blob_scan
+                        .trigger_async_scan_dir(cur_eff, true, Some(self.emit.clone()));
+                    "当前本地管线缓存已处于已预热状态".to_string()
+                };
+
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
+                }))
+            }
+
+            "cache.useDir" => {
+                let raw = get_str("path", "");
+                let picked = PathBuf::from(raw.trim());
+                let resolved = normalize_cache_dir_selection(&picked).ok_or_else(|| {
+                    "所选目录未包含有效的 pipelines / shaders 管线缓存（请选择旧版 Larp 文件夹或 cache 目录）"
+                        .to_string()
+                })?;
+                let resolved_str = resolved.to_string_lossy().to_string();
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.custom_cache_dir = resolved_str.clone();
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                let exe_dir = crate::logger::resolve_exe_dir();
+                let candidates =
+                    detect_previous_pipeline_caches(&self.larp_root, &exe_dir, &resolved, true);
+                *self.pipeline_candidates.lock().unwrap() = candidates;
+                self.blob_scan
+                    .trigger_async_scan_dir(resolved.clone(), true, Some(self.emit.clone()));
+                let info = inspect_cache_dir(&resolved);
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!(
+                        "已切换复用管线缓存：{}（{} 条记录 · {:.1} MB）",
+                        info.source_version, info.drawn_pipelines, info.pipelines_bin_mb
+                    )
+                }))
+            }
+
+            "cache.selectDir" => {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("选择旧版 Larp 文件夹或 cache 缓存目录")
+                    .set_directory(&self.larp_root)
+                    .pick_folder()
+                {
+                    let resolved = normalize_cache_dir_selection(&dir).ok_or_else(|| {
+                        format!(
+                            "目录未包含有效的 pipelines / shaders 缓存：{}",
+                            dir.display()
+                        )
+                    })?;
+                    let resolved_str = resolved.to_string_lossy().to_string();
+                    {
+                        let mut cfg = self.cfg.lock().unwrap();
+                        cfg.custom_cache_dir = resolved_str.clone();
+                        save_unified(&self.larp_root, &cfg)?;
+                    }
+                    let exe_dir = crate::logger::resolve_exe_dir();
+                    let candidates =
+                        detect_previous_pipeline_caches(&self.larp_root, &exe_dir, &resolved, true);
+                    *self.pipeline_candidates.lock().unwrap() = candidates;
+                    self.blob_scan
+                        .trigger_async_scan_dir(resolved.clone(), true, Some(self.emit.clone()));
+                    let info = inspect_cache_dir(&resolved);
+                    Ok(json!({
+                        "ok": true,
+                        "state": self.build_web_app_state(),
+                        "msg": format!(
+                            "已绑定管线缓存：{}（{} 条记录）",
+                            info.source_version, info.drawn_pipelines
+                        )
+                    }))
+                } else {
+                    Ok(json!({ "ok": false, "msg": "已取消选择缓存目录" }))
+                }
+            }
+
+            "cache.resetDefault" => {
+                let default_cache = self.larp_root.join("cache");
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.custom_cache_dir.clear();
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                let exe_dir = crate::logger::resolve_exe_dir();
+                let candidates =
+                    detect_previous_pipeline_caches(&self.larp_root, &exe_dir, &default_cache, true);
+                *self.pipeline_candidates.lock().unwrap() = candidates;
+                self.blob_scan
+                    .trigger_async_scan_dir(default_cache, true, Some(self.emit.clone()));
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": "已恢复使用当前安装目录默认 cache 文件夹"
+                }))
+            }
+
+            "net.saveSettings" => {
+                let raw_proxy = get_str("updateProxy", "auto").trim().to_string();
+                let proxy = if raw_proxy.is_empty() {
+                    "auto".to_string()
+                } else {
+                    raw_proxy
+                };
+                let raw_list_url = get_str("customListUrl", "").trim().trim_end_matches('/').to_string();
+                if !raw_list_url.is_empty()
+                    && !raw_list_url.starts_with("http://")
+                    && !raw_list_url.starts_with("https://")
+                {
+                    return Err("自定义公网大厅中转地址必须以 http:// 或 https:// 开头，或留空使用官方源".to_string());
+                }
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.update_proxy = proxy.clone();
+                    cfg.custom_list_url = raw_list_url.clone();
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": if raw_list_url.is_empty() {
+                        format!("网络配置已保存（代理：{proxy} · 公网大厅：官方默认）")
+                    } else {
+                        format!("网络配置已保存（代理：{proxy} · 自定义大厅：{raw_list_url}）")
+                    }
+                }))
+            }
+
             _ => Err(format!("Unknown command: {cmd}")),
         }
     }
@@ -1890,8 +2185,15 @@ impl AppCore {
         let _ = (ControlsPayload::default(), ReleaseSummary::default());
 
         let mut out = String::new();
+        let effective_cache_dir = resolve_effective_cache_dir(&self.larp_root, &cfg.custom_cache_dir);
+        let cache_info = inspect_cache_dir(&effective_cache_dir);
+        let candidates = self.pipeline_candidates.lock().unwrap().clone();
+
         out.push_str("UI_LOAD_OK\n");
         out.push_str(&format!("LarpRoot={}\n", self.larp_root.display()));
+        out.push_str(&format!("EffectiveCacheDir={}\n", effective_cache_dir.display()));
+        out.push_str(&format!("PipelineCacheWarm={}\n", fmt_bool(cache_info.is_warm)));
+        out.push_str(&format!("PipelineCandidates={}\n", candidates.len()));
         out.push_str(&format!("HardwareProfile={}\n", cfg.hardware_profile));
         out.push_str(&format!("LarpVersion={version_label}\n"));
         out.push_str(&format!("ActivePreset={}\n", cfg.active_preset));

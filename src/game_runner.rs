@@ -1,4 +1,6 @@
-use crate::types::{CommitInfo, CrashDiagResult, EventCallback, LauncherConfig, SaveEntry};
+use crate::types::{
+    CommitInfo, CrashDiagResult, EventCallback, LauncherConfig, PipelineCacheCandidate, SaveEntry,
+};
 use chrono::{DateTime, Local};
 use regex::Regex;
 use serde_json::json;
@@ -111,8 +113,13 @@ impl BlobScanState {
         }
     }
 
-    /// Triggers a background blob scan if not already running and >= 4s elapsed (unless `force`).
+    /// Triggers a background blob scan under `<larp_root>/cache` if not already running and >= 4s elapsed (unless `force`).
     pub fn trigger_async_scan(self: &Arc<Self>, larp_root: PathBuf, force: bool, emit: Option<EventCallback>) {
+        self.trigger_async_scan_dir(larp_root.join("cache"), force, emit);
+    }
+
+    /// Triggers a background blob scan for a specific resolved `cache_dir` if not already running and >= 4s elapsed (unless `force`).
+    pub fn trigger_async_scan_dir(self: &Arc<Self>, cache_dir: PathBuf, force: bool, emit: Option<EventCallback>) {
         if self.scanning.load(Ordering::Acquire) {
             return;
         }
@@ -133,7 +140,7 @@ impl BlobScanState {
 
         let state = Arc::clone(self);
         std::thread::spawn(move || {
-            let count = count_disk_blobs(&larp_root);
+            let count = count_disk_blobs_in_cache(&cache_dir);
             let now = Instant::now();
             if let Ok(mut g) = state.inner.lock() {
                 g.disk_blob_count = count;
@@ -385,9 +392,36 @@ pub fn ensure_game_dir_auto_detected(
     }
 }
 
-/// Counts cached shader pipeline blob files under `<larp_root>/cache/pipelines/blobs-*`.
-pub fn count_disk_blobs(larp_root: &Path) -> usize {
-    let pipe_dir = larp_root.join("cache").join("pipelines");
+/// Resolves the effective `LARP_CACHE_DIR` (honoring an existing `custom_cache_dir` override, otherwise `<larp_root>/cache`).
+pub fn resolve_effective_cache_dir(larp_root: &Path, custom_cache_dir: &str) -> PathBuf {
+    let trimmed = custom_cache_dir.trim();
+    if !trimmed.is_empty() {
+        let p = PathBuf::from(trimmed);
+        if p.is_dir() {
+            return p;
+        }
+    }
+    larp_root.join("cache")
+}
+
+/// Validates and normalizes a user-picked folder (either `.../cache` directly or an old `Larp` folder containing `cache/`).
+pub fn normalize_cache_dir_selection(picked: &Path) -> Option<PathBuf> {
+    if !picked.is_dir() {
+        return None;
+    }
+    if picked.join("pipelines").is_dir() || picked.join("shaders").is_dir() {
+        return Some(picked.to_path_buf());
+    }
+    let sub = picked.join("cache");
+    if sub.join("pipelines").is_dir() || sub.join("shaders").is_dir() {
+        return Some(sub);
+    }
+    None
+}
+
+/// Counts cached shader pipeline blob files under `<cache_dir>/pipelines/blobs-*`.
+pub fn count_disk_blobs_in_cache(cache_dir: &Path) -> usize {
+    let pipe_dir = cache_dir.join("pipelines");
     let Ok(entries) = fs::read_dir(&pipe_dir) else {
         return 0;
     };
@@ -408,6 +442,295 @@ pub fn count_disk_blobs(larp_root: &Path) -> usize {
         }
     }
     count
+}
+
+/// Counts cached shader pipeline blob files under `<larp_root>/cache/pipelines/blobs-*`.
+pub fn count_disk_blobs(larp_root: &Path) -> usize {
+    count_disk_blobs_in_cache(&larp_root.join("cache"))
+}
+
+fn dir_has_any_entry(dir: &Path) -> bool {
+    fs::read_dir(dir)
+        .ok()
+        .and_then(|mut it| it.next())
+        .is_some()
+}
+
+/// Inspects a `cache` folder quickly using only top-level metadata/file sizes (never walks `shaders/` or `blobs-*`).
+pub fn inspect_cache_dir(cache_dir: &Path) -> PipelineCacheCandidate {
+    let pipe_dir = cache_dir.join("pipelines");
+    let mut blobs_dir_count = 0usize;
+    if let Ok(entries) = fs::read_dir(&pipe_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir()
+                && starts_with_ascii_ci(&entry.file_name().to_string_lossy(), "blobs-")
+                && dir_has_any_entry(&p)
+            {
+                blobs_dir_count += 1;
+            }
+        }
+    }
+
+    let pipe_bin = pipe_dir.join("created-pipelines.bin");
+    let pipe_bin_meta = fs::metadata(&pipe_bin).ok();
+    let pipelines_bin_mb = pipe_bin_meta
+        .as_ref()
+        .map(|m| ((m.len() as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0)
+        .unwrap_or(0.0);
+
+    let drawn_file = pipe_dir.join("drawn-pipelines.txt");
+    let drawn_pipelines = if let Ok(m) = fs::metadata(&drawn_file)
+        && m.is_file()
+        && m.len() <= 4 * 1024 * 1024
+        && let Ok(txt) = fs::read_to_string(&drawn_file)
+    {
+        txt.lines().filter(|l| !l.trim().is_empty()).count()
+    } else {
+        0
+    };
+
+    let dstorage_bin = cache_dir.join("dstorage").join("data.bin");
+    let dstorage_mb = fs::metadata(&dstorage_bin)
+        .map(|m| ((m.len() as f64 / (1024.0 * 1024.0)) * 10.0).round() / 10.0)
+        .unwrap_or(0.0);
+
+    let has_shaders = dir_has_any_entry(&cache_dir.join("shaders"));
+    let is_warm =
+        pipelines_bin_mb >= 0.1 || blobs_dir_count > 0 || drawn_pipelines > 0 || has_shaders;
+
+    let is_cache_leaf = cache_dir
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("cache"));
+    let larp_dir = if is_cache_leaf {
+        cache_dir.parent().unwrap_or(cache_dir).to_path_buf()
+    } else {
+        cache_dir.to_path_buf()
+    };
+
+    let build_label = read_larp_version_label(&larp_dir);
+    let source_version = if build_label != "LarpCity" {
+        build_label
+    } else {
+        larp_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "未知版本".to_string())
+    };
+
+    let mtime_opt = pipe_bin_meta
+        .and_then(|m| m.modified().ok())
+        .or_else(|| fs::metadata(&pipe_dir).and_then(|m| m.modified()).ok());
+    let modified_at = mtime_opt
+        .map(|t| {
+            let dt: DateTime<Local> = t.into();
+            dt.format("%Y-%m-%d %H:%M").to_string()
+        })
+        .unwrap_or_default();
+
+    let score = (if blobs_dir_count > 0 { 10_000 } else { 0 })
+        + ((pipelines_bin_mb.max(0.0) as u64) * 100)
+        + (drawn_pipelines as u64)
+        + (if has_shaders { 5_000 } else { 0 })
+        + (dstorage_mb.max(0.0) as u64);
+
+    PipelineCacheCandidate {
+        cache_dir: cache_dir.to_string_lossy().to_string(),
+        larp_dir: larp_dir.to_string_lossy().to_string(),
+        source_version,
+        blobs_dir_count,
+        drawn_pipelines,
+        pipelines_bin_mb,
+        dstorage_mb,
+        has_shaders,
+        is_warm,
+        modified_at,
+        score,
+    }
+}
+
+fn scan_dirs_for_warm_caches(
+    root: &Path,
+    max_depth: usize,
+    max_visits: usize,
+    visited_dirs: &mut HashSet<PathBuf>,
+    excluded_caches: &HashSet<PathBuf>,
+    seen_caches: &mut HashSet<PathBuf>,
+    out: &mut Vec<PipelineCacheCandidate>,
+) {
+    if !root.is_dir() {
+        return;
+    }
+
+    let mut check_dir_cache = |dir: &Path| {
+        let candidate_cache = dir.join("cache");
+        if !candidate_cache.is_dir() {
+            return;
+        }
+        let canon = fs::canonicalize(&candidate_cache).unwrap_or_else(|_| candidate_cache.clone());
+        if excluded_caches.contains(&canon) || !seen_caches.insert(canon) {
+            return;
+        }
+        let info = inspect_cache_dir(&candidate_cache);
+        if info.is_warm {
+            out.push(info);
+        }
+    };
+
+    check_dir_cache(root);
+
+    let mut queue: VecDeque<(PathBuf, usize)> = VecDeque::new();
+    let canon_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    if visited_dirs.insert(canon_root) {
+        queue.push_back((root.to_path_buf(), 0));
+    }
+    let mut checks = 0usize;
+
+    while let Some((dir, depth)) = queue.pop_front() {
+        if depth >= max_depth || checks >= max_visits {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subdirs: Vec<(i32, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || is_skippable_scan_dir(&name) {
+                continue;
+            }
+            checks += 1;
+            check_dir_cache(&p);
+            let canon = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+            if visited_dirs.insert(canon) {
+                subdirs.push((dir_priority_score(&name), p));
+            }
+            if checks >= max_visits {
+                break;
+            }
+        }
+        subdirs.sort_by_key(|(score, _)| *score);
+        for (_, sub) in subdirs {
+            queue.push_back((sub, depth + 1));
+        }
+    }
+}
+
+/// Scans sibling folders, user folders, and optionally fixed drives for existing warm LarpCity pipeline caches.
+pub fn detect_previous_pipeline_caches(
+    larp_root: &Path,
+    exe_dir: &Path,
+    active_cache_dir: &Path,
+    scan_all_drives: bool,
+) -> Vec<PipelineCacheCandidate> {
+    let mut excluded_caches = HashSet::new();
+    for p in [larp_root.join("cache"), active_cache_dir.to_path_buf()] {
+        let canon = fs::canonicalize(&p).unwrap_or(p);
+        excluded_caches.insert(canon);
+    }
+
+    let mut visited_dirs = HashSet::new();
+    let mut seen_caches = HashSet::new();
+    let mut out = Vec::new();
+
+    let mut roots: Vec<PathBuf> = vec![exe_dir.to_path_buf()];
+    if let Some(p) = exe_dir.parent() {
+        roots.push(p.to_path_buf());
+    }
+    if let Some(p) = larp_root.parent() {
+        roots.push(p.to_path_buf());
+        if let Some(gp) = p.parent() {
+            roots.push(gp.to_path_buf());
+        }
+    }
+    if let Some(gd) = read_game_dir(larp_root) {
+        let gp = PathBuf::from(gd);
+        if let Some(parent) = gp.parent() {
+            roots.push(parent.to_path_buf());
+        }
+        roots.push(gp);
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let up = PathBuf::from(profile);
+        for sub in ["Desktop", "Downloads", "Documents"] {
+            roots.push(up.join(sub));
+        }
+    }
+
+    for r in roots {
+        scan_dirs_for_warm_caches(
+            &r,
+            2,
+            400,
+            &mut visited_dirs,
+            &excluded_caches,
+            &mut seen_caches,
+            &mut out,
+        );
+    }
+
+    if scan_all_drives {
+        for letter in b'C'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if !drive.is_dir() {
+                continue;
+            }
+            scan_dirs_for_warm_caches(
+                &drive,
+                2,
+                2500,
+                &mut visited_dirs,
+                &excluded_caches,
+                &mut seen_caches,
+                &mut out,
+            );
+        }
+    }
+
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.modified_at.cmp(&a.modified_at))
+    });
+    out.truncate(8);
+    out
+}
+
+/// Auto-binds the highest-scoring previous warm pipeline cache ONLY when current local cache is cold.
+pub fn auto_bind_previous_pipeline_cache_if_cold(
+    larp_root: &Path,
+    exe_dir: &Path,
+    cfg: &mut LauncherConfig,
+    scan_all_drives: bool,
+) -> Option<PipelineCacheCandidate> {
+    let custom = cfg.custom_cache_dir.trim();
+    if !custom.is_empty() && inspect_cache_dir(Path::new(custom)).is_warm {
+        return None;
+    }
+    let default_cache = larp_root.join("cache");
+    if inspect_cache_dir(&default_cache).is_warm {
+        return None;
+    }
+
+    let candidates =
+        detect_previous_pipeline_caches(larp_root, exe_dir, &default_cache, scan_all_drives);
+    let best = candidates.into_iter().find(|c| c.is_warm)?;
+    cfg.custom_cache_dir = best.cache_dir.clone();
+    if let Err(e) = crate::config::save_unified(larp_root, cfg) {
+        crate::logger::log_warn(&format!(
+            "failed to persist auto-bound custom_cache_dir: {e}"
+        ));
+    } else {
+        crate::logger::log_info(&format!(
+            "auto-bound previous pipeline cache: {} (ver='{}', drawn={}, bin_mb={:.1})",
+            best.cache_dir, best.source_version, best.drawn_pipelines, best.pipelines_bin_mb
+        ));
+    }
+    Some(best)
 }
 
 /// Computes prewarm completion percentage (`100.0` when complete, otherwise capped at `99.9`).
@@ -954,7 +1277,7 @@ pub fn build_launch_env(
 ) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     let bin_dir = larp_root.join("bin");
-    let cache_dir = larp_root.join("cache");
+    let cache_dir = resolve_effective_cache_dir(larp_root, &cfg.custom_cache_dir);
     let data_dir = larp_root.join("data");
     let game_dir = read_game_dir(larp_root).unwrap_or_default();
 
@@ -1178,7 +1501,7 @@ pub fn spawn_larp_process(
         }
     }
 
-    let cache_dir = larp_root.join("cache");
+    let cache_dir = resolve_effective_cache_dir(larp_root, &cfg.custom_cache_dir);
     let data_title = larp_root.join("data").join("7952987A");
     let logs_dir = larp_root.join("logs");
     fs::create_dir_all(&cache_dir).map_err(|e| format!("创建 cache 目录失败: {e}"))?;
@@ -1731,6 +2054,89 @@ mod tests {
         install_builtin_save(&custom_root).unwrap();
         assert!(!custom_save.exists());
         assert!(has_active_save_files(&custom_root));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_resolve_effective_cache_dir_and_normalize() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("larp_cache_norm_test_{nonce}"));
+        let root = base.join("Larp");
+        let old_larp = base.join("OldLarp");
+        let old_cache = old_larp.join("cache");
+        fs::create_dir_all(old_cache.join("pipelines")).unwrap();
+        fs::create_dir_all(&root).unwrap();
+
+        assert_eq!(resolve_effective_cache_dir(&root, ""), root.join("cache"));
+        assert_eq!(
+            resolve_effective_cache_dir(&root, &base.join("nonexistent").to_string_lossy()),
+            root.join("cache")
+        );
+        assert_eq!(
+            resolve_effective_cache_dir(&root, &old_cache.to_string_lossy()),
+            old_cache
+        );
+
+        assert_eq!(
+            normalize_cache_dir_selection(&old_larp).as_deref(),
+            Some(old_cache.as_path())
+        );
+        assert_eq!(
+            normalize_cache_dir_selection(&old_cache).as_deref(),
+            Some(old_cache.as_path())
+        );
+        assert!(normalize_cache_dir_selection(&root).is_none());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_inspect_and_auto_bind_previous_pipeline_cache_cold_vs_warm() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("larp_cache_autobind_{nonce}"));
+
+        // Old Larp folder with warm pipeline cache
+        let old_larp = base.join("LarpOld");
+        let old_pipe = old_larp.join("cache").join("pipelines");
+        fs::create_dir_all(old_pipe.join("blobs-windows-v1-test")).unwrap();
+        fs::write(old_pipe.join("blobs-windows-v1-test").join("01.bin"), b"blob").unwrap();
+        fs::write(old_pipe.join("drawn-pipelines.txt"), b"p1\np2\np3\n").unwrap();
+        fs::write(old_pipe.join("created-pipelines.bin"), vec![0u8; 256 * 1024]).unwrap();
+        fs::write(old_larp.join("BUILD.txt"), b"LarpCity v1.3.1-amd-rc.3 - Test\n").unwrap();
+
+        let inspected = inspect_cache_dir(&old_larp.join("cache"));
+        assert!(inspected.is_warm);
+        assert_eq!(inspected.blobs_dir_count, 1);
+        assert_eq!(inspected.drawn_pipelines, 3);
+        assert!(inspected.pipelines_bin_mb >= 0.2);
+
+        // Cold new Larp folder auto-binds the warm sibling cache
+        let cold_larp = base.join("LarpNew");
+        fs::create_dir_all(&cold_larp).unwrap();
+        let mut cfg_cold = LauncherConfig::default();
+        let bound = auto_bind_previous_pipeline_cache_if_cold(&cold_larp, &cold_larp, &mut cfg_cold, false);
+        assert!(bound.is_some());
+        assert_eq!(
+            PathBuf::from(&cfg_cold.custom_cache_dir),
+            old_larp.join("cache")
+        );
+
+        // Warm target Larp folder must NOT be overwritten
+        let warm_larp = base.join("LarpAlreadyWarm");
+        let warm_pipe = warm_larp.join("cache").join("pipelines");
+        fs::create_dir_all(&warm_pipe).unwrap();
+        fs::write(warm_pipe.join("drawn-pipelines.txt"), b"existing_pipeline\n").unwrap();
+        let mut cfg_warm = LauncherConfig::default();
+        let bound_warm = auto_bind_previous_pipeline_cache_if_cold(&warm_larp, &warm_larp, &mut cfg_warm, false);
+        assert!(bound_warm.is_none());
+        assert!(cfg_warm.custom_cache_dir.is_empty());
 
         let _ = fs::remove_dir_all(&base);
     }

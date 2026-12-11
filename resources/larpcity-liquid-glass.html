@@ -1509,7 +1509,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.5</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.6</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1852,6 +1852,29 @@
         显存：10GB 满血分配（默认流预算 · 512MB Mips）<br />
         热键：已自动避让 F8（INSERT 选服 / HOME 控制台）
       </div>
+    </div>
+
+    <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <span style="font-size:11.5px;color:var(--ink-muted);">管线与着色器缓存（自动复用）</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btnAutoCache" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">自动检测旧管线</button>
+          <button id="btnSelectCache" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;">选择目录</button>
+          <button id="btnResetCache" class="quiet-btn" style="height:24px;padding:0 9px;font-size:11px;display:none;">恢复默认</button>
+        </div>
+      </div>
+      <div id="drawerCacheSummary" style="font-size:12px;font-weight:600;color:var(--ink-soft);">正在扫描管线与着色器缓存...</div>
+      <div id="drawerCachePath" style="font-size:11px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">缓存目录：默认 Larp\cache</div>
+      <div id="drawerCacheCandidates" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+
+    <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-size:11.5px;color:var(--ink-muted);">代理与大厅中转（可选）</span>
+        <button id="btnSaveNetSettings" class="quiet-btn" style="height:24px;padding:0 10px;font-size:11px;">保存</button>
+      </div>
+      <input id="inpUpdateProxy" aria-label="本地 HTTP 代理" class="glass-input" placeholder="代理：auto 或 http://127.0.0.1:7890" style="height:28px;font-size:11.5px;font-family:var(--font-mono);" />
+      <input id="inpCustomListUrl" aria-label="自定义大厅中转地址" class="glass-input" placeholder="自定义 SixM 大厅反代 (留空用官方列表)" style="height:28px;font-size:11.5px;font-family:var(--font-mono);" />
     </div>
 
     <div class="lg-well" style="padding:12px 14px;display:flex;flex-direction:column;gap:12px;">
@@ -2264,6 +2287,7 @@
         $("#inpRoomJoin").value = target;
         if (isDesktop) {
           const res = await hostCall("mp.join", { target });
+          if (res?.state) hydrateAppState(res.state);
           toast(res?.msg || `已准备直连 ${r.name}`);
         } else {
           toast(`正在直连 ${r.name}...`);
@@ -2281,6 +2305,7 @@
     const val = $("#inpRoomJoin").value.trim() || (cachedRooms[0]?.addr || "");
     if (isDesktop) {
       const res = await hostCall("mp.join", { target: val });
+      if (res?.state) hydrateAppState(res.state);
       toast(res?.msg || "已准备进入房间");
     } else toast(`正在进入：${val}`);
   };
@@ -3379,6 +3404,83 @@
     } catch (e) { toast(`自动探测失败：${e.message || e}`); }
     finally { btn.disabled = false; }
   };
+  function renderPipelineCacheStatus(pc) {
+    if (!pc) return;
+    const badge = pc.isWarm ? "已预热" : "冷启动（暂无缓存）";
+    const modeTag = pc.isCustom ? "已复用历史缓存" : "当前目录默认";
+    const detail = pc.isWarm
+      ? `${pc.drawnPipelines || 0} 条管线 · 索引 ${Number(pc.pipelinesBinMb || 0).toFixed(1)} MB · Blobs 目录 ${pc.blobsDirCount || 0} 个`
+      : "未检测到管线缓存 · 可点右上「自动检测旧管线」";
+    $("#drawerCacheSummary").textContent = `${badge} (${modeTag}) · ${detail}`;
+    $("#drawerCacheSummary").style.color = pc.isWarm ? "#30D158" : "#FFD60A";
+    $("#drawerCachePath").textContent = `缓存目录：${pc.activeCacheDir || "默认 cache"}`;
+    $("#drawerCachePath").title = pc.activeCacheDir || "";
+    $("#btnResetCache").style.display = pc.isCustom ? "inline-flex" : "none";
+
+    const listBox = $("#drawerCacheCandidates");
+    listBox.innerHTML = "";
+    const cands = Array.isArray(pc.candidates) ? pc.candidates : [];
+    cands.slice(0, 4).forEach((c) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--glass-border-soft);";
+      row.innerHTML = `
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:11px;font-weight:600;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${c.cacheDir}">${c.sourceVersion || "历史版本"} · ${c.drawnPipelines || 0} 管线 · ${Number(c.pipelinesBinMb || 0).toFixed(1)} MB</div>
+          <div style="font-size:10px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${c.cacheDir}">${c.cacheDir}</div>
+        </div>
+        <button class="quiet-btn" style="height:24px;padding:0 9px;font-size:10.5px;flex-shrink:0;">立即复用</button>`;
+      row.querySelector("button").onclick = async () => {
+        if (!isDesktop) return toast(`将复用缓存：${c.cacheDir}`);
+        try {
+          const res = await hostCall("cache.useDir", { path: c.cacheDir });
+          if (res?.state) hydrateAppState(res.state);
+          toast(res?.msg || "已切换复用该管线缓存");
+        } catch (e) { toast(`切换失败：${e.message || e}`); }
+      };
+      listBox.appendChild(row);
+    });
+  }
+  $("#btnAutoCache").onclick = async () => {
+    if (!isDesktop) return toast("已自动扫描旧版管线缓存");
+    const btn = $("#btnAutoCache");
+    btn.disabled = true;
+    toast("正在扫描其他盘符与旧目录的管线缓存...");
+    try {
+      const res = await hostCall("cache.autoDetect");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "旧管线缓存扫描完成");
+    } catch (e) { toast(`检测失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  $("#btnSelectCache").onclick = async () => {
+    if (!isDesktop) return toast("桌面版可手动选择旧版 Larp 或 cache 目录");
+    try {
+      const res = await hostCall("cache.selectDir");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "已绑定管线缓存");
+    } catch (e) { toast(`选择失败：${e.message || e}`); }
+  };
+  $("#btnResetCache").onclick = async () => {
+    if (!isDesktop) return toast("已恢复默认 cache 目录");
+    try {
+      const res = await hostCall("cache.resetDefault");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "已恢复默认缓存路径");
+    } catch (e) { toast(`恢复失败：${e.message || e}`); }
+  };
+  $("#btnSaveNetSettings").onclick = async () => {
+    const updateProxy = ($("#inpUpdateProxy")?.value || "").trim() || "auto";
+    const customListUrl = ($("#inpCustomListUrl")?.value || "").trim();
+    if (!isDesktop) return toast("已保存网络设置");
+    const btn = $("#btnSaveNetSettings");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("net.saveSettings", { updateProxy, customListUrl });
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "网络设置已保存");
+    } catch (e) { toast(`保存失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
   $("#btnSelectGameDir").onclick = async () => {
     if (!isDesktop) return toast("桌面版可浏览选择游戏根目录");
     const res = await hostCall("launch.selectGameDir");
@@ -3436,6 +3538,13 @@
       $("#drawerGameDir").textContent = s.gameDir ? `游戏目录：${s.gameDir}` : "游戏目录：未检测到（将启动器放到游戏根目录或点击自动检测）";
       $("#drawerGameDir").title = s.gameDir || "";
     }
+    if (s.pipelineCache) renderPipelineCacheStatus(s.pipelineCache);
+    if (typeof s.updateProxy === "string" && document.activeElement !== $("#inpUpdateProxy")) {
+      $("#inpUpdateProxy").value = s.updateProxy;
+    }
+    if (typeof s.customListUrl === "string" && document.activeElement !== $("#inpCustomListUrl")) {
+      $("#inpCustomListUrl").value = s.customListUrl;
+    }
     if (s.fgAddons) {
       Object.assign(cachedFgAddons, s.fgAddons);
     }
@@ -3477,7 +3586,11 @@
     }
     if (Array.isArray(s.rooms)) { cachedRooms = s.rooms; renderRooms(); }
     if (typeof s.playerName === "string" && s.playerName) $("#inpPlayerName").value = s.playerName;
-    if (s.sixmStatusMeta) $("#mpBridgeMeta").textContent = s.sixmStatusMeta;
+    if (s.sixmStatusMeta) {
+      $("#mpBridgeMeta").textContent = s.mpRemoteOk === false
+        ? `${s.sixmStatusMeta} · 公网大厅需代理，支持粘贴房号直连`
+        : s.sixmStatusMeta;
+    }
     if (s.serverName) $("#inpHostName").value = s.serverName;
     if (typeof s.roomPassword === "string" && document.activeElement !== $("#inpHostPassword")) {
       $("#inpHostPassword").value = s.roomPassword;
@@ -3540,7 +3653,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.5";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.6";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;
