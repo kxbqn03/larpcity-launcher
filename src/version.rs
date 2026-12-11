@@ -36,6 +36,7 @@ const PROTECTED_TOP_DIRS: &[&str] = &[
     "_pub_unified",
     "_pub_lg",
     "mods",
+    "addons",
     "sixm-server",
     "sixm-src",
     "assets",

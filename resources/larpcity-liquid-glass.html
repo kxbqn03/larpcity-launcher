@@ -829,6 +829,43 @@
     color: var(--ink);
     box-shadow: inset 0 1px 0.5px var(--spec-top), 0 2px 8px rgba(0, 0, 0, 0.16);
   }
+  .opt-seg-btn.is-dim { opacity: 0.36; cursor: not-allowed; }
+  .opt-switches-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .opt-switches-3 .item-row { padding: 9px 12px; gap: 8px; }
+  .opt-switches-3 .item-title { font-size: 12px; }
+  .opt-switches-3 .item-sub { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 175px; }
+  .fg-suite-card { padding: 12px 14px; gap: 9px; }
+  .fg-suite-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .fg-suite-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .fg-mini-btn {
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border-soft);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink-soft);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  }
+  .fg-mini-btn:hover { background: rgba(255, 255, 255, 0.16); color: var(--ink); border-color: var(--glass-border); }
+  .fg-mini-btn.is-active { background: rgba(48, 209, 88, 0.18); border-color: rgba(48, 209, 88, 0.45); color: #30D158; }
+  .fg-mult-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .fg-mult-seg { flex-shrink: 0; min-width: 184px; }
+  .fg-engine-desc {
+    flex: 1;
+    min-width: 180px;
+    font-size: 11.5px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 
   .cfg-toolbar {
     display: flex;
@@ -1170,7 +1207,7 @@
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
   @media (max-width: 860px) {
-    .grid-2, .opt-grid, .slider-bar, .adv-switches, .adv-num-grid { grid-template-columns: 1fr; }
+    .grid-2, .opt-grid, .opt-switches-3, .slider-bar, .adv-switches, .adv-num-grid { grid-template-columns: 1fr; }
     .home-layout { flex-direction: column; align-items: flex-start; justify-content: flex-end; }
     .home-right { align-items: flex-start; }
   }
@@ -1457,7 +1494,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.4.3</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.0</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1554,6 +1591,7 @@
                   <div class="opt-seg" data-opt="upscale">
                     <button class="opt-seg-btn" data-val="native">Native</button>
                     <button class="opt-seg-btn active" data-val="fsr" id="btnOptUpscaleAuto">FSR 3.1</button>
+                    <button class="opt-seg-btn" data-val="dittosr">DittoSR</button>
                     <button class="opt-seg-btn" data-val="taa">TAA</button>
                   </div>
                 </div>
@@ -1571,22 +1609,44 @@
                 </div>
               </div>
 
-              <div class="opt-grid">
-                <div class="item-row">
-                  <div>
-                    <div class="item-title">自适应帧生成 · 2x 无撕裂补帧</div>
-                    <div class="item-sub">OptiScaler / FSR3 帧平滑与低延迟排队</div>
+              <div class="opt-card fg-suite-card">
+                <div class="fg-suite-head">
+                  <div style="display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap;">
+                    <span class="opt-label">内置插帧引擎中心</span>
+                    <span class="opt-hint" id="hintFgSuite">MVFG 运动矢量 · 2x · 全卡无糊推荐</span>
                   </div>
-                  <label class="apple-switch">
-                    <input id="optFg" type="checkbox" checked />
-                    <span class="sw-track"><span class="sw-thumb"></span></span>
-                  </label>
+                  <div class="fg-suite-actions">
+                    <button id="btnFgInstallDitto" class="fg-mini-btn" title="下载安装 DittoSR 超轻量插帧库 (Vancete/DittoSR)">安装 DittoSR</button>
+                    <button id="btnFgOptiscaler" class="fg-mini-btn" title="安装或开关 OptiScaler 跨卡超分/插帧代理">安装 OptiScaler</button>
+                    <button id="btnFgLaunchLs" class="fg-mini-btn" title="启动外置小黄鸭 Lossless Scaling">小黄鸭</button>
+                  </div>
                 </div>
 
+                <div class="opt-seg" id="fgEngineSeg" data-opt="fgEngine">
+                  <button class="opt-seg-btn" data-val="off">关闭</button>
+                  <button class="opt-seg-btn active" data-val="mvfg">MVFG 矢量</button>
+                  <button class="opt-seg-btn" data-val="fsr">FSR 3.1</button>
+                  <button class="opt-seg-btn" data-val="ditto">DittoSR</button>
+                  <button class="opt-seg-btn" data-val="dlss">DLSS</button>
+                  <button class="opt-seg-btn" data-val="external">外置小黄鸭</button>
+                </div>
+
+                <div class="fg-mult-row">
+                  <div class="opt-seg fg-mult-seg" id="fgMultSeg" data-opt="fgMult">
+                    <button class="opt-seg-btn active" data-val="2x">2x</button>
+                    <button class="opt-seg-btn" data-val="3x">3x</button>
+                    <button class="opt-seg-btn" data-val="4x">4x</button>
+                    <button class="opt-seg-btn" data-val="6x">6x</button>
+                  </div>
+                  <span id="fgEngineDesc" class="fg-engine-desc">原生运动矢量 + 深度缓冲，A/N/I 全卡通用支持 2x~6x，小地图与字幕零鬼影。</span>
+                </div>
+              </div>
+
+              <div class="opt-switches-3">
                 <div class="item-row">
-                  <div>
-                    <div class="item-title">大显卡 4K 超高防秒退 (#4585)</div>
-                    <div class="item-sub">Alias Pool 自动放宽上限至 4 GiB</div>
+                  <div style="min-width:0;">
+                    <div class="item-title">4K 防秒退 (#4585)</div>
+                    <div class="item-sub">Alias Pool 扩至 4 GiB</div>
                   </div>
                   <label class="apple-switch">
                     <input id="optCrashFix" type="checkbox" checked />
@@ -1595,9 +1655,9 @@
                 </div>
 
                 <div class="item-row">
-                  <div>
-                    <div class="item-title">实验性动态天气修复</div>
-                    <div class="item-sub">解除首章卡冬景循环（Beta · 默认关闭）</div>
+                  <div style="min-width:0;">
+                    <div class="item-title">动态天气修复</div>
+                    <div class="item-sub">解除首章卡冬景 (Beta)</div>
                   </div>
                   <label class="apple-switch">
                     <input id="optWeather" type="checkbox" />
@@ -1606,9 +1666,9 @@
                 </div>
 
                 <div class="item-row">
-                  <div>
-                    <div class="item-title">桌面性能监控浮窗随游戏启动</div>
-                    <div class="item-sub">全屏层悬浮显示 FPS / GPU 温度 / 显存</div>
+                  <div style="min-width:0;">
+                    <div class="item-title">随游戏启动浮窗</div>
+                    <div class="item-sub">悬浮显示 FPS/温度/显存</div>
                   </div>
                   <label class="apple-switch">
                     <input id="optAutoOsd" type="checkbox" checked />
@@ -1923,7 +1983,30 @@
 
   let curSlide = 0, isOnline = true, isSub = false, isGameRunning = false;
   let dynSec = "all", keyCat = "all", keyPreset = "classic", recordingKeyId = null, recordingMode = "replace";
-  let optState = { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, crashFix: true, weather: false, autoOsd: true };
+  let optState = {
+    thermal: "smart",
+    display: "fs1k",
+    upscale: "fsr",
+    vram: "full",
+    fg: true,
+    fgEngine: "mvfg",
+    fgMult: "2x",
+    mfgUnlocker: false,
+    crashFix: true,
+    weather: false,
+    autoOsd: true
+  };
+  let cachedFgAddons = {
+    mvfgReady: true,
+    fsrReady: true,
+    dlssReady: true,
+    dittoInstalled: false,
+    dittoVersion: "",
+    optiscalerInstalled: false,
+    optiscalerActive: false,
+    optiscalerVersion: "",
+    losslessPath: ""
+  };
   let keyBindings = DEFAULT_XBOX_KEYS.map((k) => ({ ...k }));
   let cachedRooms = [...MOCK_ROOMS];
   let cachedReleases = [];
@@ -2612,7 +2695,7 @@
     finally { btn.disabled = false; }
   };
   $("#btnUpdLauncher").onclick = async () => {
-    if (!isDesktop) return toast("当前启动器已是最新版本 v1.4.3");
+    if (!isDesktop) return toast("当前启动器已是最新版本 v1.5.0");
     const btn = $("#btnUpdLauncher");
     btn.disabled = true;
     if (cachedLauncherUpdate?.hasUpdate) {
@@ -2691,19 +2774,38 @@
   }
   $$(".sub-seg-btn").forEach((b) => b.onclick = () => switchCfgSub(b.dataset.sub));
 
+  const FG_ENGINE_META = {
+    off:      { name: "关闭插帧", mults: [], desc: "原生直出不插帧：零插帧开销与最低操作延迟。" },
+    mvfg:     { name: "MVFG 矢量", mults: ["2x", "3x", "4x", "6x"], desc: "原生运动矢量 + 深度缓冲，A/N/I 全卡通用 2x~6x，小地图与字幕零鬼影。" },
+    fsr:      { name: "FSR 3.1", mults: ["2x"], desc: "AMD FidelityFX 帧生成（2x）：成熟稳定全卡兼容，配合 FSR 3.1 画面通透。" },
+    ditto:    { name: "DittoSR", mults: ["2x"], desc: "DittoSR 超轻量插帧（SGSR2 · 2x）：极低显存与温耗占用，低温静音优选。" },
+    dlss:     { name: "DLSS / MFG", mults: ["2x", "3x", "4x"], desc: "NVIDIA 原生 DLSS-G 硬件光流插帧（2x~4x），推荐配合 Reflex 降低延迟。" },
+    external: { name: "外置小黄鸭", mults: [], desc: "外置小黄鸭 (Lossless Scaling) 模式：自动关闭内置插帧 + 切无边框防撕裂，避免双插帧冲突。" }
+  };
+
   function syncOptToDynAndUi() {
     const tHints = { quiet: "48/30fps · 低温", smart: "60fps · 均衡", max: "Uncapped · 极致" };
     const dHints = { win1k: "1920×1080 Win", fs1k: "1920×1080 Full", "2k": "2560×1440 Full", "4k": "3840×2160 Full" };
     const autoUpscaleLabel = gpuVendor === "NVIDIA" ? "DLSS" : (gpuVendor === "INTEL" ? "XeSS / FSR" : "FSR 3.1");
     $("#btnOptUpscaleAuto").textContent = autoUpscaleLabel;
-    const uHints = { native: "native · zero-scale", fsr: `${autoUpscaleLabel.toLowerCase()} · 智能`, taa: "taa · crisp" };
+    const uHints = { native: "native · zero-scale", fsr: `${autoUpscaleLabel.toLowerCase()} · 智能`, dittosr: "dittosr · 轻量", taa: "taa · crisp" };
     const vramStr = detectedVramGb > 0 ? `${detectedVramGb}G 满血 (default)` : "满血释放 (default)";
     const vHints = { safe: "6G 保守 (2500MB)", full: vramStr, auto: "官方自动" };
+
+    const eng = FG_ENGINE_META[optState.fgEngine] ? optState.fgEngine : "mvfg";
+    optState.fgEngine = eng;
+    const meta = FG_ENGINE_META[eng];
+    if (meta.mults.length && !meta.mults.includes(optState.fgMult)) {
+      optState.fgMult = meta.mults[0];
+    }
+    optState.fg = eng !== "off" && eng !== "external";
 
     $("#hintThermal").textContent = tHints[optState.thermal] || "60fps";
     $("#hintDisplay").textContent = dHints[optState.display] || "1920×1080";
     $("#hintUpscale").textContent = uHints[optState.upscale] || "fsr";
     $("#hintVram").textContent = vHints[optState.vram] || "default";
+    $("#hintFgSuite").textContent = meta.mults.length ? `${meta.name} · ${optState.fgMult}` : meta.name;
+    $("#fgEngineDesc").textContent = meta.desc;
 
     const modeLabel = optState.thermal === "quiet" ? "低温静音" : (optState.thermal === "smart" ? "智能 60 FPS 无撕裂" : "极致不锁帧");
     const gpuShort = $("#hwStripTitle").textContent.replace("自动检测：", "").split("·")[0].trim();
@@ -2711,9 +2813,33 @@
 
     $$(".opt-seg").forEach((seg) => {
       const k = seg.dataset.opt;
-      seg.querySelectorAll(".opt-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.val === optState[k]));
+      seg.querySelectorAll(".opt-seg-btn").forEach((b) => {
+        const val = b.dataset.val;
+        b.classList.toggle("active", val === optState[k] && (k !== "fgMult" || meta.mults.includes(val)));
+        if (k === "fgMult") {
+          const allowed = meta.mults.includes(val);
+          b.classList.toggle("is-dim", !allowed);
+          b.title = allowed ? `设为 ${val}` : `${meta.name} 不支持 ${val}`;
+        }
+      });
     });
-    $("#optFg").checked = !!optState.fg;
+
+    const btnDitto = $("#btnFgInstallDitto");
+    btnDitto.classList.toggle("is-active", !!cachedFgAddons.dittoInstalled);
+    btnDitto.textContent = cachedFgAddons.dittoInstalled
+      ? `DittoSR ${cachedFgAddons.dittoVersion || "✓"}`
+      : "安装 DittoSR";
+
+    const btnOpti = $("#btnFgOptiscaler");
+    btnOpti.classList.toggle("is-active", !!cachedFgAddons.optiscalerActive);
+    btnOpti.textContent = cachedFgAddons.optiscalerInstalled
+      ? (cachedFgAddons.optiscalerActive ? "OptiScaler: 已启用" : "OptiScaler: 已停用")
+      : "安装 OptiScaler";
+
+    const btnLs = $("#btnFgLaunchLs");
+    btnLs.classList.toggle("is-active", !!cachedFgAddons.losslessPath);
+    btnLs.textContent = cachedFgAddons.losslessPath ? "启动小黄鸭" : "小黄鸭";
+
     $("#optCrashFix").checked = !!optState.crashFix;
     $("#optWeather").checked = !!optState.weather;
     $("#optAutoOsd").checked = !!optState.autoOsd;
@@ -2722,10 +2848,82 @@
   $$(".opt-seg").forEach((seg) => {
     const k = seg.dataset.opt;
     seg.querySelectorAll(".opt-seg-btn").forEach((b) => {
-      b.onclick = () => { optState[k] = b.dataset.val; syncOptToDynAndUi(); };
+      b.onclick = () => {
+        if (k === "fgMult") {
+          const allowed = (FG_ENGINE_META[optState.fgEngine]?.mults) || [];
+          if (!allowed.includes(b.dataset.val)) {
+            return toast(`${FG_ENGINE_META[optState.fgEngine]?.name || "当前引擎"} 暂不支持 ${b.dataset.val}`);
+          }
+        }
+        optState[k] = b.dataset.val;
+        if (k === "fgEngine" && b.dataset.val === "ditto") {
+          if (optState.upscale === "fsr") optState.upscale = "dittosr";
+          if (isDesktop && !cachedFgAddons.dittoInstalled) {
+            toast("已选 DittoSR：如需启用请顺手点右上「安装 DittoSR」");
+          }
+        }
+        if (k === "fgEngine" && b.dataset.val === "external") {
+          if (optState.display === "2k" || optState.display === "4k") {
+            toast("已切外置小黄鸭：已自动关闭内置插帧防双插冲突");
+          }
+        }
+        syncOptToDynAndUi();
+      };
     });
   });
-  $("#optFg").onchange = (e) => { optState.fg = e.target.checked; syncOptToDynAndUi(); };
+
+  $("#btnFgInstallDitto").onclick = async () => {
+    if (!isDesktop) {
+      cachedFgAddons.dittoInstalled = true;
+      cachedFgAddons.dittoVersion = "v0.7.1";
+      optState.fgEngine = "ditto";
+      optState.fgMult = "2x";
+      syncOptToDynAndUi();
+      return toast("DittoSR v0.7.1 已就绪（预览）");
+    }
+    const btn = $("#btnFgInstallDitto");
+    btn.disabled = true;
+    btn.textContent = "下载中...";
+    toast("正在从 GitHub 下载安装 DittoSR...");
+    try {
+      const res = await hostCall("fg.installDitto");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "DittoSR 安装完成");
+    } catch (e) { toast(`DittoSR 安装失败：${e.message || e}`); }
+    finally { btn.disabled = false; syncOptToDynAndUi(); }
+  };
+
+  $("#btnFgOptiscaler").onclick = async () => {
+    if (!isDesktop) {
+      cachedFgAddons.optiscalerInstalled = true;
+      cachedFgAddons.optiscalerActive = !cachedFgAddons.optiscalerActive;
+      syncOptToDynAndUi();
+      return toast(cachedFgAddons.optiscalerActive ? "已启用 OptiScaler（预览）" : "已停用 OptiScaler（预览）");
+    }
+    const btn = $("#btnFgOptiscaler");
+    btn.disabled = true;
+    const isInstalled = !!cachedFgAddons.optiscalerInstalled;
+    btn.textContent = isInstalled ? "切换中..." : "下载安装中...";
+    if (!isInstalled) toast("正在下载安装 OptiScaler（含代理配置）...");
+    try {
+      const res = isInstalled
+        ? await hostCall("fg.toggleOptiscaler", { active: !cachedFgAddons.optiscalerActive })
+        : await hostCall("fg.installOptiscaler");
+      if (res?.state) hydrateAppState(res.state);
+      toast(res?.msg || "OptiScaler 状态已更新");
+    } catch (e) { toast(`OptiScaler 操作失败：${e.message || e}`); }
+    finally { btn.disabled = false; syncOptToDynAndUi(); }
+  };
+
+  $("#btnFgLaunchLs").onclick = async () => {
+    if (!isDesktop) return toast("桌面版将自动拉起已安装的 Lossless Scaling（小黄鸭）");
+    try {
+      const res = await hostCall("fg.launchLossless");
+      if (res?.state) hydrateAppState(res.state);
+      if (res?.msg) toast(res.msg);
+    } catch (e) { toast(`启动小黄鸭失败：${e.message || e}`); }
+  };
+
   $("#optCrashFix").onchange = (e) => { optState.crashFix = e.target.checked; syncOptToDynAndUi(); };
   $("#optWeather").onchange = (e) => { optState.weather = e.target.checked; syncOptToDynAndUi(); };
   $("#optAutoOsd").onchange = (e) => { optState.autoOsd = e.target.checked; syncOptToDynAndUi(); };
@@ -2737,21 +2935,22 @@
       toast(res?.msg || "已重新按当前显卡自动识别并恢复推荐配置");
       return;
     }
-    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, crashFix: true, weather: false, autoOsd: true });
+    Object.assign(optState, { thermal: "smart", display: "fs1k", upscale: "fsr", vram: "full", fg: true, fgEngine: "mvfg", fgMult: "2x", mfgUnlocker: false, crashFix: true, weather: false, autoOsd: true });
     syncOptToDynAndUi();
     toast("已恢复本机自动推荐档");
   };
 
   $("#btnApplyCfg").onclick = async () => {
-    if (!isDesktop) return toast("已应用优化配置、动态参数与 Xbox 键盘映射");
+    if (!isDesktop) return toast("已应用优化配置、插帧引擎、动态参数与 Xbox 键盘映射");
     const btn = $("#btnApplyCfg");
     btn.disabled = true;
     try {
-      await hostCall("opt.apply", optState);
+      const optRes = await hostCall("opt.apply", optState);
       await hostCall("dyn.save", {
         items: DYN_ITEMS.map((x) => ({ sourceFile: x.sourceFile, section: x.section, key: x.key, value: x.value }))
       });
       await hostCall("keys.save", collectKeyPayload());
+      if (optRes?.state) hydrateAppState(optRes.state);
       toast("已同步写入 larpcity-ui-config.json · options.ini · settings.ini · controls.ini");
     } catch (e) { toast(`保存失败：${e.message || e}`); }
     finally { btn.disabled = false; }
@@ -3147,8 +3346,13 @@
       $("#drawerHwTitle").textContent = s.hwSummary;
     }
     if (s.hwSub) $("#hwStripSub").textContent = s.hwSub;
+    if (s.fgAddons) {
+      Object.assign(cachedFgAddons, s.fgAddons);
+    }
     if (s.opt) {
       Object.assign(optState, s.opt);
+      syncOptToDynAndUi();
+    } else if (s.fgAddons) {
       syncOptToDynAndUi();
     }
     if (typeof s.multiplayerEnabled === "boolean") setOnlineMode(s.multiplayerEnabled);
@@ -3246,7 +3450,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.4.5";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.0";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

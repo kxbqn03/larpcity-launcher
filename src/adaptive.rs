@@ -1052,11 +1052,23 @@ pub fn populate_run_environment(
     if !matches!(cfg.frame_generation.as_str(), "" | "f10" | "default") {
         env.insert("LARP_FRAME_GENERATION".into(), cfg.frame_generation.clone());
     }
+    if !matches!(cfg.frame_generation.as_str(), "off")
+        && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
+    {
+        env.insert("LARP_FRAME_GENERATOR".into(), cfg.frame_generator.clone());
+    }
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir()
+        && (cfg.frame_generator.eq_ignore_ascii_case("ditto")
+            || cfg.upscaler.eq_ignore_ascii_case("dittosr"))
+    {
+        env.insert(
+            "LARP_DITTOSR_PATH".into(),
+            dittosr_dir.to_string_lossy().into_owned(),
+        );
+    }
 
     if is_nv {
-        if !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default") {
-            env.insert("LARP_FRAME_GENERATOR".into(), cfg.frame_generator.clone());
-        }
         if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
             env.insert("LARP_FG_BACKEND".into(), cfg.fg_backend.clone());
         }
@@ -1283,6 +1295,8 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
     amd_sp.get("LARP_NO_MODS").map(String::as_str) == Some("1")
         && !amd_mp.contains_key("LARP_NO_MODS")
         && amd_sp.get("LARP_NO_TEARING").map(String::as_str) == Some("1")
+        && amd_sp.get("LARP_FRAME_GENERATOR").map(String::as_str) == Some("mvfg")
+        && amd_sp.get("LARP_FRAME_GENERATION").map(String::as_str) == Some("2x")
         && !amd_sp.contains_key("LARP_D3D12_DRED")
         && amd_sp.get("LARP_DISPLAY_MODE").map(String::as_str) == Some("borderless")
         && amd_sp.get("LARP_RESOLUTION").map(String::as_str) == Some("1920x1080")

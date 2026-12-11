@@ -5,6 +5,7 @@ mod adaptive;
 mod bridge;
 mod config;
 mod controls;
+mod fg_addons;
 mod game_runner;
 mod hardware;
 mod osd;

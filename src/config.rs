@@ -283,7 +283,9 @@ pub fn apply_hardware_profile_preset(cfg: &mut LauncherConfig, profile: &str, pr
             cfg.upscaler = "fsr".into();
             cfg.upscaler_scale = "f10".into();
             cfg.sharpening = "0.5".into();
+            cfg.frame_generator = "mvfg".into();
             cfg.frame_generation = "2x".into();
+            cfg.fg_external_mode = false;
             cfg.fsr_version = "3.1".into();
             cfg.fsr_fg_version = "auto".into();
             cfg.antilag2 = "default".into();
@@ -483,16 +485,20 @@ pub fn save_unified(larp_root: &Path, cfg: &LauncherConfig) -> Result<(), String
 }
 
 /// Map quick-optimize WebUI selections back onto `LauncherConfig`.
+#[allow(clippy::too_many_arguments)]
 pub fn opt_state_to_config(
     cfg: &mut LauncherConfig,
     thermal: &str,
     display: &str,
     upscale: &str,
     vram: &str,
-    fg: bool,
+    fg_engine: &str,
+    fg_mult: &str,
+    mfg_unlocker: bool,
     weather: bool,
     osd: bool,
 ) {
+    let is_nv = normalize_profile(&cfg.hardware_profile) == "nvidia_rtx4060";
     cfg.active_preset = match thermal {
         "quiet" => "cool_60",
         "max" => "official",
@@ -512,17 +518,72 @@ pub fn opt_state_to_config(
         _ => "1920x1080",
     }
     .to_string();
-    cfg.upscaler = if upscale.eq_ignore_ascii_case("native") {
-        "off"
-    } else if upscale.eq_ignore_ascii_case("taa") {
-        "taa"
-    } else if normalize_profile(&cfg.hardware_profile) == "nvidia_rtx4060" {
-        "dlss"
-    } else {
-        "fsr"
+
+    let eng = fg_engine.trim().to_ascii_lowercase();
+    let norm_fg = crate::fg_addons::normalize_fg_multiplier(&eng, fg_mult);
+    match eng.as_str() {
+        "off" => {
+            cfg.fg_external_mode = false;
+            cfg.frame_generation = "off".to_string();
+            cfg.mfg_unlocker = false;
+        }
+        "external" => {
+            cfg.fg_external_mode = true;
+            cfg.frame_generation = "off".to_string();
+            cfg.no_tearing = true;
+            cfg.mfg_unlocker = false;
+            if cfg.display_mode == "fullscreen" {
+                cfg.display_mode = "fullscreen_1k".to_string();
+            }
+        }
+        "mvfg" | "fsr" | "ditto" | "dlss" => {
+            cfg.fg_external_mode = false;
+            cfg.frame_generator = eng.clone();
+            cfg.frame_generation = norm_fg;
+            cfg.mfg_unlocker = eng == "dlss" && mfg_unlocker;
+        }
+        _ => {
+            cfg.fg_external_mode = false;
+            cfg.frame_generation = "2x".to_string();
+        }
     }
-    .to_string();
-    cfg.frame_generation = if fg { "2x" } else { "off" }.to_string();
+
+    let fg_active = !cfg.frame_generation.eq_ignore_ascii_case("off");
+    if upscale.eq_ignore_ascii_case("dittosr") {
+        cfg.upscaler = "dittosr".to_string();
+    } else if upscale.eq_ignore_ascii_case("native") {
+        if fg_active {
+            // LarpCity requires DLSS, FSR, or DittoSR upscaler enabled for FG; native 1:1 is kept via upscaler_scale.
+            cfg.upscaler = if cfg.frame_generator.eq_ignore_ascii_case("ditto") {
+                "dittosr".to_string()
+            } else if is_nv {
+                "dlss".to_string()
+            } else {
+                "fsr".to_string()
+            };
+            cfg.upscaler_scale = "native".to_string();
+        } else {
+            cfg.upscaler = "off".to_string();
+        }
+    } else if upscale.eq_ignore_ascii_case("taa") {
+        cfg.upscaler = if fg_active {
+            if is_nv { "dlss".to_string() } else { "fsr".to_string() }
+        } else {
+            "taa".to_string()
+        };
+    } else {
+        cfg.upscaler = if cfg.frame_generator.eq_ignore_ascii_case("ditto") {
+            "dittosr".to_string()
+        } else if is_nv {
+            "dlss".to_string()
+        } else {
+            "fsr".to_string()
+        };
+        if cfg.upscaler_scale == "native" {
+            cfg.upscaler_scale = "f10".to_string();
+        }
+    }
+
     cfg.stream_budget = match vram {
         "safe" => "2500",
         "full" => "default",
@@ -564,7 +625,11 @@ pub fn config_to_opt_state(cfg: &LauncherConfig) -> Value {
     } else {
         "fs1k"
     };
-    let upscale = if cfg.upscaler.eq_ignore_ascii_case("off") {
+    let upscale = if cfg.upscaler.eq_ignore_ascii_case("dittosr") {
+        "dittosr"
+    } else if cfg.upscaler.eq_ignore_ascii_case("off")
+        || cfg.upscaler_scale.eq_ignore_ascii_case("native")
+    {
         "native"
     } else if cfg.upscaler.eq_ignore_ascii_case("taa") {
         "taa"
@@ -579,6 +644,23 @@ pub fn config_to_opt_state(cfg: &LauncherConfig) -> Value {
         "auto"
     };
     let fg = !cfg.frame_generation.eq_ignore_ascii_case("off");
+    let fg_engine = if cfg.fg_external_mode {
+        "external".to_string()
+    } else if !fg {
+        "off".to_string()
+    } else {
+        match cfg.frame_generator.trim().to_ascii_lowercase().as_str() {
+            "mvfg" | "fsr" | "ditto" | "dlss" => cfg.frame_generator.trim().to_ascii_lowercase(),
+            _ => {
+                if normalize_profile(&cfg.hardware_profile) == "nvidia_rtx4060" {
+                    "dlss".to_string()
+                } else {
+                    "mvfg".to_string()
+                }
+            }
+        }
+    };
+    let fg_mult = crate::fg_addons::normalize_fg_multiplier(&fg_engine, &cfg.frame_generation);
     let weather = cfg
         .extra_env
         .iter()
@@ -595,6 +677,9 @@ pub fn config_to_opt_state(cfg: &LauncherConfig) -> Value {
         "upscale": upscale,
         "vram": vram,
         "fg": fg,
+        "fgEngine": fg_engine,
+        "fgMult": if fg_mult == "off" { "2x" } else { &fg_mult },
+        "mfgUnlocker": cfg.mfg_unlocker,
         "crashFix": true,
         "weather": weather,
         "autoOsd": cfg.osd_enabled

@@ -779,14 +779,26 @@ pub fn build_launch_env(
             cfg.frame_generation.clone(),
         );
     }
+    if !matches!(cfg.frame_generation.as_str(), "off")
+        && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
+    {
+        env.insert(
+            "LARP_FRAME_GENERATOR".to_string(),
+            cfg.frame_generator.clone(),
+        );
+    }
+    let dittosr_dir = bin_dir.join("dittosr");
+    if dittosr_dir.is_dir()
+        && (cfg.frame_generator.eq_ignore_ascii_case("ditto")
+            || cfg.upscaler.eq_ignore_ascii_case("dittosr"))
+    {
+        env.insert(
+            "LARP_DITTOSR_PATH".to_string(),
+            dittosr_dir.to_string_lossy().to_string(),
+        );
+    }
 
     if is_nv {
-        if !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default") {
-            env.insert(
-                "LARP_FRAME_GENERATOR".to_string(),
-                cfg.frame_generator.clone(),
-            );
-        }
         if !matches!(cfg.fg_backend.as_str(), "" | "auto" | "default") {
             env.insert("LARP_FG_BACKEND".to_string(), cfg.fg_backend.clone());
         }

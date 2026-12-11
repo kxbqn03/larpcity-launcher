@@ -27,6 +27,7 @@ use crate::config::{
     opt_state_to_config, save_unified,
 };
 use crate::controls::{run_controls_roundtrip_self_test, ControlsIniManager, KEY_DEFS};
+use crate::fg_addons;
 use crate::game_runner::{
     apply_nv_profile_1024, backup_saves_snapshot, check_nv_profile, compute_prewarm_pct,
     count_disk_blobs, export_saves_zip, import_saves_zip, is_larp_running, list_saves,
@@ -485,6 +486,7 @@ impl AppCore {
                 "isLowPageFile": commit.is_low_page_file,
             },
             "opt": opt,
+            "fgAddons": fg_addons::probe_fg_addons(&self.larp_root),
             "multiplayerEnabled": cfg.multiplayer_enabled,
             "isGameRunning": is_larp_running(),
             "dynItems": dyn_json,
@@ -788,6 +790,18 @@ impl AppCore {
                 let upscale = get_str("upscale", "fsr");
                 let vram = get_str("vram", "full");
                 let fg = get_bool("fg", true);
+                let fg_engine_raw = get_str("fgEngine", "");
+                let fg_engine = if fg_engine_raw.trim().is_empty() {
+                    if fg {
+                        self.cfg.lock().unwrap().frame_generator.clone()
+                    } else {
+                        "off".to_string()
+                    }
+                } else {
+                    fg_engine_raw
+                };
+                let fg_mult = get_str("fgMult", "2x");
+                let mfg_unlocker = get_bool("mfgUnlocker", false);
                 let weather = get_bool("weather", false);
                 let auto_osd = get_bool("autoOsd", true);
 
@@ -798,17 +812,42 @@ impl AppCore {
                     if !gpu.is_empty() {
                         cfg.hardware_profile = tier_info.legacy_profile.to_string();
                     }
-                    opt_state_to_config(&mut cfg, &thermal, &display, &upscale, &vram, fg, weather, auto_osd);
+                    opt_state_to_config(
+                        &mut cfg,
+                        &thermal,
+                        &display,
+                        &upscale,
+                        &vram,
+                        &fg_engine,
+                        &fg_mult,
+                        mfg_unlocker,
+                        weather,
+                        auto_osd,
+                    );
                     save_unified(&self.larp_root, &cfg)?;
                     cfg.clone()
                 };
+
+                if updated_cfg.frame_generator.eq_ignore_ascii_case("ditto")
+                    && fg_addons::probe_fg_addons(&self.larp_root).ditto_installed
+                {
+                    let _ = fg_addons::ensure_dittosr_ini(&self.larp_root, true);
+                }
 
                 let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
                 if settings_ini.exists() {
                     let mut updates = BTreeMap::new();
                     updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
                     updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
+                    if !matches!(updated_cfg.upscaler_scale.as_str(), "" | "f10") {
+                        updates.insert("upscaler_mode".to_string(), updated_cfg.upscaler_scale.clone());
+                    }
                     updates.insert("frame_generation".to_string(), updated_cfg.frame_generation.clone());
+                    if !updated_cfg.frame_generation.eq_ignore_ascii_case("off")
+                        && !matches!(updated_cfg.frame_generator.as_str(), "" | "f10" | "default")
+                    {
+                        updates.insert("frame_generator".to_string(), updated_cfg.frame_generator.clone());
+                    }
                     updates.insert(
                         "weather_fix".to_string(),
                         if weather { "on".to_string() } else { "off".to_string() },
@@ -834,6 +873,55 @@ impl AppCore {
                     "ok": true,
                     "state": self.build_web_app_state(),
                     "msg": format!("已按 {} 自动匹配最优配置", info.tier_label)
+                }))
+            }
+
+            "fg.installDitto" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let cancel = Arc::new(AtomicBool::new(false));
+                let ver = fg_addons::install_dittosr(&self.larp_root, &proxy, &cancel, Some(&self.emit))?;
+                {
+                    let mut cfg = self.cfg.lock().unwrap();
+                    cfg.fg_external_mode = false;
+                    cfg.frame_generator = "ditto".to_string();
+                    cfg.frame_generation = "2x".to_string();
+                    cfg.upscaler = "dittosr".to_string();
+                    save_unified(&self.larp_root, &cfg)?;
+                }
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("DittoSR {ver} 已安装并切换为轻量插帧引擎")
+                }))
+            }
+
+            "fg.installOptiscaler" => {
+                let proxy = self.cfg.lock().unwrap().update_proxy.clone();
+                let cancel = Arc::new(AtomicBool::new(false));
+                let ver = fg_addons::install_optiscaler(&self.larp_root, &proxy, &cancel, Some(&self.emit))?;
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": format!("OptiScaler {ver} 已安装并启用（进游戏按 Insert 打开面板）")
+                }))
+            }
+
+            "fg.toggleOptiscaler" => {
+                let active = get_bool("active", true);
+                let msg = fg_addons::set_optiscaler_active(&self.larp_root, active)?;
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
+                }))
+            }
+
+            "fg.launchLossless" => {
+                let msg = fg_addons::launch_lossless_scaling(&self.larp_root)?;
+                Ok(json!({
+                    "ok": true,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
                 }))
             }
 
