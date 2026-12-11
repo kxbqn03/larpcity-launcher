@@ -17,7 +17,9 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
     DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter1, IDXGIAdapter3, IDXGIFactory1,
 };
-use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::{
     GetSystemTimes, OpenMutexW, ReleaseMutex, SYNCHRONIZATION_ACCESS_RIGHTS, WaitForSingleObject,
@@ -164,13 +166,38 @@ pub fn get_system_commit_info() -> CommitInfo {
     let commit_avail_gb = mem.ullAvailPageFile as f64 / GIB;
     let commit_used_gb = (commit_limit_gb - commit_avail_gb).max(0.0);
     let page_file_total_gb = (commit_limit_gb - ram_total_gb).max(0.0);
-    let is_low_page_file = ram_total_gb <= 18.0 && commit_limit_gb < ram_total_gb + 14.0;
+    let is_low_page_file = (ram_total_gb <= 18.0 && page_file_total_gb < 14.0)
+        || (page_file_total_gb < 8.0 && commit_limit_gb < 44.0);
     CommitInfo {
         ram_total_gb,
         page_file_total_gb,
         commit_limit_gb,
         commit_used_gb,
         is_low_page_file,
+    }
+}
+
+/// Reads `HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\TdrDelay` in seconds (`None` = Windows default 2s).
+pub fn read_tdr_delay_seconds() -> Option<u32> {
+    let subkey = w!("SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers");
+    let value_name = w!("TdrDelay");
+    let mut val: u32 = 0;
+    let mut byte_len = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            subkey,
+            value_name,
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut val as *mut u32).cast::<c_void>()),
+            Some(&mut byte_len),
+        )
+    };
+    if status.is_ok() && byte_len == size_of::<u32>() as u32 {
+        Some(val)
+    } else {
+        None
     }
 }
 

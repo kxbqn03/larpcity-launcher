@@ -361,3 +361,36 @@ pub struct PipelineCacheStatus {
     pub source_version: String,
     pub candidates: Vec<PipelineCacheCandidate>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeLibsStatus {
+    pub has_d3d12: bool,
+    pub has_dlss: bool,
+    pub has_fsr: bool,
+    pub has_sdl3: bool,
+    pub needs_full_package: bool,
+    pub missing_items: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SysCheckItem {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub detail: String,
+    pub fixable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SysDiagReport {
+    pub score: u32,
+    pub summary: String,
+    pub gpu_tier: String,
+    pub checks: Vec<SysCheckItem>,
+    pub can_auto_fix_count: usize,
+    pub needs_full_package: bool,
+    pub needs_elevated_fix: bool,
+}

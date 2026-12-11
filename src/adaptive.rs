@@ -633,6 +633,47 @@ pub fn sync_concrete_keys_to_settings_ini(
     }
 }
 
+/// Updates existing `settings.ini`, or creates a clean `[picture]` `settings.ini` when missing.
+pub fn ensure_settings_ini_with_updates(
+    settings_ini_path: &Path,
+    updates: &BTreeMap<String, String>,
+) -> Result<usize, String> {
+    if settings_ini_path.is_file() {
+        return sync_concrete_keys_to_settings_ini(settings_ini_path, updates);
+    }
+    if updates.is_empty() {
+        return Ok(0);
+    }
+    if let Some(parent) = settings_ini_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 settings.ini 目录失败: {e}"))?;
+    }
+    let mut lines = vec![
+        "; Managed by LarpCity-Launcher".to_string(),
+        "[picture]".to_string(),
+    ];
+    let mut written = 0usize;
+    for (k, v) in updates {
+        let tk = k.trim();
+        let tv = v.trim();
+        if tk.is_empty()
+            || tv.is_empty()
+            || tv.eq_ignore_ascii_case("f10")
+            || tv.eq_ignore_ascii_case("auto")
+        {
+            continue;
+        }
+        lines.push(format!("{tk} = {tv}"));
+        written += 1;
+    }
+    if written == 0 {
+        return Ok(0);
+    }
+    let content = format!("{}\r\n", lines.join("\r\n"));
+    fs::write(settings_ini_path, content.as_bytes())
+        .map_err(|e| format!("创建 {} 失败: {e}", settings_ini_path.display()))?;
+    Ok(written)
+}
+
 /// Discover all `LARP_*` environment variables from the built-in catalog, game scripts/docs,
 /// `settings.ini`, and `cfg.extra_env`.
 pub fn discover_env_vars(larp_root: &Path, cfg: &LauncherConfig) -> Vec<DiscoveredEnvInfo> {
@@ -1210,4 +1251,40 @@ pub fn run_launch_matrix_self_test(larp_root: &Path) -> bool {
         && preload.get("LARP_PRELOAD").map(String::as_str) == Some("1")
         && preload.contains_key("LARP_PRELOAD_THREADS")
         && preload.get("LARP_NO_MODS").map(String::as_str) == Some("1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_settings_ini_creates_new_and_updates_existing_preserving_comments() {
+        let p = unique_temp_path("larp-ensure-settings", "ini");
+        let mut init = BTreeMap::new();
+        init.insert("upscaler".to_string(), "dlss".to_string());
+        init.insert("texture_detail".to_string(), "1 level down".to_string());
+        init.insert("ignored_f10".to_string(), "f10".to_string());
+
+        let created = ensure_settings_ini_with_updates(&p, &init).unwrap();
+        assert_eq!(created, 2);
+        let raw_new = fs::read_to_string(&p).unwrap();
+        assert!(raw_new.contains("[picture]"));
+        assert!(raw_new.contains("upscaler = dlss"));
+        assert!(raw_new.contains("texture_detail = 1 level down"));
+        assert!(!raw_new.contains("ignored_f10"));
+
+        let sample = "; Keep comment\r\n[picture]\r\nupscaler = fsr\r\ntexture_detail = full\r\n";
+        fs::write(&p, sample).unwrap();
+        let mut upd = BTreeMap::new();
+        upd.insert("upscaler".to_string(), "dlss".to_string());
+        upd.insert("texture_detail".to_string(), "1 level down".to_string());
+        let cnt = ensure_settings_ini_with_updates(&p, &upd).unwrap();
+        assert_eq!(cnt, 2);
+        let raw_after = fs::read_to_string(&p).unwrap();
+        assert!(raw_after.contains("; Keep comment"));
+        assert!(raw_after.contains("upscaler = dlss"));
+        assert!(raw_after.contains("texture_detail = 1 level down"));
+
+        let _ = fs::remove_file(&p);
+    }
 }

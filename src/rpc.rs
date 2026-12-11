@@ -15,9 +15,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
 use crate::adaptive::{
-    build_full_dyn_items, discover_env_vars, read_options_ini, read_settings_ini,
-    run_adaptive_roundtrip_self_test, run_launch_matrix_self_test, run_sync_self_check,
-    save_dyn_items, sync_concrete_keys_to_settings_ini,
+    build_full_dyn_items, discover_env_vars, ensure_settings_ini_with_updates, read_options_ini,
+    read_settings_ini, run_adaptive_roundtrip_self_test, run_launch_matrix_self_test,
+    run_sync_self_check, save_dyn_items,
 };
 use crate::bridge::{
     get_primary_lan_ipv4, get_public_ipv6_address, parse_join_cmd_for_favorite,
@@ -30,8 +30,8 @@ use crate::config::{
 use crate::controls::{run_controls_roundtrip_self_test, ControlsIniManager, KEY_DEFS};
 use crate::fg_addons;
 use crate::game_runner::{
-    apply_nv_profile_1024, auto_bind_previous_pipeline_cache_if_cold, backup_saves_snapshot,
-    check_nv_profile, compute_prewarm_pct, count_disk_blobs_in_cache,
+    apply_nv_profile_1024, apply_system_stability_fix, auto_bind_previous_pipeline_cache_if_cold,
+    backup_saves_snapshot, check_nv_profile, compute_prewarm_pct, count_disk_blobs_in_cache,
     detect_previous_pipeline_caches, ensure_game_dir_auto_detected, export_saves_zip,
     import_saves_zip, inspect_cache_dir, install_builtin_save, is_larp_running, list_saves,
     normalize_cache_dir_selection, pack_logs_zip, parse_log_telemetry, read_game_dir,
@@ -40,7 +40,8 @@ use crate::game_runner::{
     spawn_larp_process, stop_larp_processes, write_game_dir, BlobScanState,
 };
 use crate::hardware::{
-    get_system_commit_info, parse_play_log_metrics, probe_static_hardware_info, HardwareMonitor,
+    get_system_commit_info, parse_play_log_metrics, probe_static_hardware_info,
+    read_tdr_delay_seconds, HardwareMonitor,
 };
 use crate::osd::OsdOverlay;
 use crate::self_update;
@@ -49,9 +50,12 @@ use crate::translator::ConfigTranslator;
 use crate::tunnel::{run_tunnel_self_check, SixMPublicTunnel};
 use crate::types::{
     ControlsPayload, DynConfigItem, EventCallback, LauncherConfig, PipelineCacheCandidate,
-    PipelineCacheStatus, ReleaseDetail, ReleaseSummary, SixmHotkeys, UpdateChannel,
+    PipelineCacheStatus, ReleaseDetail, ReleaseSummary, SixmHotkeys, SysCheckItem, SysDiagReport,
+    UpdateChannel,
 };
-use crate::version::{compare_version_tags, read_current_build_info, VersionManager};
+use crate::version::{
+    check_runtime_libs_status, compare_version_tags, read_current_build_info, VersionManager,
+};
 
 pub const EMBEDDED_HTML: &[u8] = include_bytes!("../resources/larpcity-liquid-glass.html");
 const EMBEDDED_SLIDE_01: &[u8] = include_bytes!("../resources/slides/01-gta6-keyart.jpg");
@@ -548,12 +552,24 @@ impl AppCore {
         );
 
         let opt = config_to_opt_state(&cfg);
+        let runtime_libs = check_runtime_libs_status(&self.larp_root, tier_info.channel);
+        let tdr_delay_sec = read_tdr_delay_seconds();
         let upd_headline = if let Some(first) = rels.first() {
             format!("最新可选：{}", first.tag)
         } else {
             format!("当前运行：{}", cur.version_tag)
         };
-        let upd_subline = format!("当前通道：{} · 官方源 git.larpcity.xyz · 着色器缓存自动保护 · 逐行 SHA-256 校验", chan_name);
+        let upd_subline = if runtime_libs.needs_full_package {
+            format!(
+                "当前通道：{} · 检测到缺少完整运行库，已自动切换 FULL 完整包",
+                chan_name
+            )
+        } else {
+            format!(
+                "当前通道：{} · 官方源 git.larpcity.xyz · 着色器缓存自动保护 · 逐行 SHA-256 校验",
+                chan_name
+            )
+        };
 
         let sixm_status_meta = if self.sixm_mgr.is_client_installed() {
             format!(
@@ -621,6 +637,8 @@ impl AppCore {
                 "isLowPageFile": commit.is_low_page_file,
             },
             "opt": opt,
+            "runtimeLibs": runtime_libs,
+            "tdrDelaySec": tdr_delay_sec,
             "fgAddons": fg_addons::probe_fg_addons(&self.larp_root, &cfg.lossless_exe_path),
             "multiplayerEnabled": cfg.multiplayer_enabled,
             "isGameRunning": is_larp_running(),
@@ -998,29 +1016,13 @@ impl AppCore {
                 }
 
                 let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
-                if settings_ini.exists() {
-                    let mut updates = BTreeMap::new();
-                    updates.insert("language".to_string(), updated_cfg.language.clone());
-                    updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
-                    updates.insert("frame_rate".to_string(), updated_cfg.frame_rate.clone());
-                    updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
-                    if !matches!(updated_cfg.upscaler_scale.as_str(), "" | "f10") {
-                        updates.insert("upscaler_mode".to_string(), updated_cfg.upscaler_scale.clone());
-                    }
-                    if updated_cfg.fg_launcher_override {
-                        updates.insert("frame_generation".to_string(), updated_cfg.frame_generation.clone());
-                        if !updated_cfg.frame_generation.eq_ignore_ascii_case("off")
-                            && !matches!(updated_cfg.frame_generator.as_str(), "" | "f10" | "default")
-                        {
-                            updates.insert("frame_generator".to_string(), updated_cfg.frame_generator.clone());
-                        }
-                    }
-                    updates.insert(
-                        "weather_fix".to_string(),
-                        if weather { "on".to_string() } else { "off".to_string() },
-                    );
-                    let _ = sync_concrete_keys_to_settings_ini(&settings_ini, &updates);
-                }
+                let _ = sync_cfg_to_settings_ini(
+                    &settings_ini,
+                    &updated_cfg,
+                    updated_cfg.fg_launcher_override,
+                    Some(weather),
+                    false,
+                );
                 Ok(json!({ "ok": true, "state": self.build_web_app_state() }))
             }
 
@@ -1034,7 +1036,6 @@ impl AppCore {
                 let updated_cfg = {
                     let mut cfg = self.cfg.lock().unwrap();
                     apply_universal_auto_preset(&mut cfg, &gpu, vram_mb, "cool_60");
-                    cfg.frame_rate = "60".to_string();
                     cfg.fg_launcher_override = false;
                     cfg.no_tearing = false;
                     cfg.keep_drawn_pipelines = false;
@@ -1045,20 +1046,11 @@ impl AppCore {
                     cfg.clone()
                 };
                 let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
-                if settings_ini.exists() {
-                    let mut updates = BTreeMap::new();
-                    updates.insert("frame_rate".to_string(), "60".to_string());
-                    updates.insert("resolution".to_string(), updated_cfg.resolution.clone());
-                    updates.insert("upscaler".to_string(), updated_cfg.upscaler.clone());
-                    updates.insert("upscaler_mode".to_string(), "quality".to_string());
-                    updates.insert("frame_generation".to_string(), "off".to_string());
-                    updates.insert("texture_detail".to_string(), "default".to_string());
-                    let _ = sync_concrete_keys_to_settings_ini(&settings_ini, &updates);
-                }
+                let _ = sync_cfg_to_settings_ini(&settings_ini, &updated_cfg, true, None, true);
                 Ok(json!({
                     "ok": true,
                     "state": self.build_web_app_state(),
-                    "msg": format!("已按 {} 恢复官方纯净配置并解除 F10 锁定", info.tier_label)
+                    "msg": format!("已按 {} 恢复最佳稳帧配置并写入 settings.ini", info.tier_label)
                 }))
             }
 
@@ -1975,6 +1967,121 @@ impl AppCore {
                 Ok(json!({ "ok": true, "msg": "已打开系统性能选项（高级 → 虚拟内存 → 更改）" }))
             }
 
+            "sys.diagnose" => {
+                let diag = self.build_sys_diag_report();
+                Ok(json!({
+                    "ok": true,
+                    "diag": diag,
+                    "state": self.build_web_app_state(),
+                }))
+            }
+
+            "sys.autoOptimize" => {
+                let exe_dir = crate::logger::resolve_exe_dir();
+                let mut actions: Vec<String> = Vec::new();
+
+                if resolve_game_exe(&self.larp_root).is_none()
+                    && let Some(found) = ensure_game_dir_auto_detected(&self.larp_root, &exe_dir, true)
+                {
+                    actions.push(format!("已自动绑定游戏目录：{}", found.display()));
+                }
+
+                let mut cfg = self.cfg.lock().unwrap().clone();
+                if let Some(best) =
+                    auto_bind_previous_pipeline_cache_if_cold(&self.larp_root, &exe_dir, &mut cfg, true)
+                {
+                    let eff = PathBuf::from(&best.cache_dir);
+                    let candidates =
+                        detect_previous_pipeline_caches(&self.larp_root, &exe_dir, &eff, true);
+                    *self.pipeline_candidates.lock().unwrap() = candidates;
+                    self.blob_scan
+                        .trigger_async_scan_dir(eff, true, Some(self.emit.clone()));
+                    actions.push(format!("已零拷贝复用旧版管线缓存：{}", best.source_version));
+                }
+
+                {
+                    let ctrl = self.controls.lock().unwrap();
+                    if !ctrl.exists_on_disk() {
+                        let pl = ctrl.load();
+                        if ctrl.save(&pl).is_ok() {
+                            actions.push("已生成默认 Xbox 键鼠映射 controls.ini".to_string());
+                        }
+                    }
+                }
+
+                let (_, gpu, vram_mb) = probe_static_hardware_info();
+                let tier_info = detect_gpu_tier(&gpu, vram_mb);
+                {
+                    let mut vm = self.version_mgr.lock().unwrap();
+                    vm.set_channel(tier_info.channel);
+                }
+                apply_universal_auto_preset(&mut cfg, &gpu, vram_mb, "cool_60");
+                cfg.fg_launcher_override = false;
+                cfg.no_tearing = false;
+                cfg.keep_drawn_pipelines = false;
+                cfg.keep_world_load = false;
+                cfg.opt_copy_batch = false;
+                cfg.d3d12_dred = false;
+                save_unified(&self.larp_root, &cfg)?;
+                *self.cfg.lock().unwrap() = cfg.clone();
+
+                let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
+                let changed = sync_cfg_to_settings_ini(&settings_ini, &cfg, true, None, true);
+                actions.push(format!(
+                    "已按「{}」写入画质稳帧方案至 settings.ini（{} / {} / {} + {} 帧生成 / 纹理 {}，变更 {} 项）",
+                    tier_info.tier_label,
+                    cfg.resolution,
+                    cfg.upscaler.to_ascii_uppercase(),
+                    cfg.upscaler_scale,
+                    cfg.frame_generation,
+                    cfg.texture_detail,
+                    changed
+                ));
+
+                if tier_info.vendor == "NVIDIA" {
+                    let nv = check_nv_profile(&self.larp_root);
+                    if nv.has_nvidia_driver && !nv.ok {
+                        if apply_nv_profile_1024(&self.larp_root).is_ok() {
+                            actions.push("已提权将 NVIDIA 着色器堆设至 1024 MiB".to_string());
+                        } else {
+                            actions.push("NVIDIA 着色器堆 < 1024 MiB（管理员提权未完成，启动游戏时将再次提示）".to_string());
+                        }
+                    }
+                }
+
+                let diag = self.build_sys_diag_report();
+                let msg = if diag.needs_full_package {
+                    format!("已完成画质与稳帧优化（健康分 {}）· 检测到缺少完整运行库，请在更新页一键补齐 FULL 包", diag.score)
+                } else if diag.needs_elevated_fix {
+                    format!("已完成画质与稳帧优化（健康分 {}）· 建议点「修复虚拟内存/防掉驱动」进一步防崩", diag.score)
+                } else {
+                    format!("一键系统优化完成（系统健康分 {}/100）", diag.score)
+                };
+
+                Ok(json!({
+                    "ok": true,
+                    "actions": actions,
+                    "diag": diag,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
+                }))
+            }
+
+            "sys.fixStability" => {
+                let commit = get_system_commit_info();
+                let tdr = read_tdr_delay_seconds();
+                let fix_pf = get_bool("fixPagefile", commit.is_low_page_file);
+                let fix_tdr = get_bool("fixTdr", tdr.is_none_or(|v| v < 15));
+                let msg = apply_system_stability_fix(fix_pf, fix_tdr)?;
+                let diag = self.build_sys_diag_report();
+                Ok(json!({
+                    "ok": true,
+                    "diag": diag,
+                    "state": self.build_web_app_state(),
+                    "msg": msg
+                }))
+            }
+
             "cache.autoDetect" => {
                 let exe_dir = crate::logger::resolve_exe_dir();
                 let mut cfg_snap = self.cfg.lock().unwrap().clone();
@@ -2175,7 +2282,7 @@ impl AppCore {
             .filter(|d| d.source_file == "settings.ini" && !d.env_hint.trim().is_empty())
             .count();
 
-        let ctrl = self.controls.lock().unwrap();
+        let ctrl_exists = self.controls.lock().unwrap().exists_on_disk();
         let saves = list_saves(&self.larp_root);
         let save_snaps = saves.iter().filter(|s| s.is_snapshot).count();
         let snaps = self.version_mgr.lock().unwrap().list_local_snapshots();
@@ -2188,12 +2295,15 @@ impl AppCore {
         let effective_cache_dir = resolve_effective_cache_dir(&self.larp_root, &cfg.custom_cache_dir);
         let cache_info = inspect_cache_dir(&effective_cache_dir);
         let candidates = self.pipeline_candidates.lock().unwrap().clone();
+        let diag = self.build_sys_diag_report();
 
         out.push_str("UI_LOAD_OK\n");
         out.push_str(&format!("LarpRoot={}\n", self.larp_root.display()));
         out.push_str(&format!("EffectiveCacheDir={}\n", effective_cache_dir.display()));
         out.push_str(&format!("PipelineCacheWarm={}\n", fmt_bool(cache_info.is_warm)));
         out.push_str(&format!("PipelineCandidates={}\n", candidates.len()));
+        out.push_str(&format!("RuntimeLibsNeedsFull={}\n", fmt_bool(diag.needs_full_package)));
+        out.push_str(&format!("SysDiagScore={}\n", diag.score));
         out.push_str(&format!("HardwareProfile={}\n", cfg.hardware_profile));
         out.push_str(&format!("LarpVersion={version_label}\n"));
         out.push_str(&format!("ActivePreset={}\n", cfg.active_preset));
@@ -2250,7 +2360,7 @@ impl AppCore {
         out.push_str(&format!("OsdStyle={}\n", cfg.osd_style));
         out.push_str(&format!("OsdCorner={}\n", cfg.osd_corner));
         out.push_str("KeymapTabReady=True\n");
-        out.push_str(&format!("ControlsIniExists={}\n", fmt_bool(ctrl.exists_on_disk())));
+        out.push_str(&format!("ControlsIniExists={}\n", fmt_bool(ctrl_exists)));
         out.push_str(&format!("ControlsRoundtripOk={}\n", fmt_bool(run_controls_roundtrip_self_test())));
         out.push_str(&format!("ControlsXboxKeyCount={}\n", KEY_DEFS.len()));
         out.push_str(&format!("WebUiEmbeddedOk={}\n", fmt_bool(EMBEDDED_HTML.len() > 1000)));
@@ -2384,6 +2494,224 @@ impl AppCore {
             tr.cached_count()
         )
     }
+
+    pub fn build_sys_diag_report(&self) -> SysDiagReport {
+        let cfg = self.cfg.lock().unwrap().clone();
+        let (_, gpu, vram_mb) = probe_static_hardware_info();
+        let tier_info = detect_gpu_tier(&gpu, vram_mb);
+        let rt_libs = check_runtime_libs_status(&self.larp_root, tier_info.channel);
+        let commit = get_system_commit_info();
+        let tdr = read_tdr_delay_seconds();
+        let game_ok = resolve_game_exe(&self.larp_root).is_some();
+        let eff_cache = resolve_effective_cache_dir(&self.larp_root, &cfg.custom_cache_dir);
+        let cache_info = inspect_cache_dir(&eff_cache);
+        let candidates = self.pipeline_candidates.lock().unwrap().clone();
+        let settings_ini = self.larp_root.join("data").join("7952987A").join("settings.ini");
+        let s_entries = read_settings_ini(&self.larp_root);
+        let ctrl_exists = self.controls.lock().unwrap().exists_on_disk();
+
+        let mut checks = Vec::new();
+        checks.push(SysCheckItem {
+            id: "gpu_preset".into(),
+            title: "硬件与画质档位匹配".into(),
+            status: "ok".into(),
+            detail: format!(
+                "{} · 建议超分 {} / 纹理 {} / 目标帧率 {} FPS",
+                tier_info.tier_label,
+                cfg.upscaler.to_ascii_uppercase(),
+                cfg.texture_detail,
+                cfg.frame_rate
+            ),
+            fixable: false,
+        });
+
+        checks.push(SysCheckItem {
+            id: "runtime_libs".into(),
+            title: "LarpCity FULL 运行库（DLSS / FSR / D3D12）".into(),
+            status: if rt_libs.needs_full_package { "error" } else { "ok" }.into(),
+            detail: if rt_libs.needs_full_package {
+                format!(
+                    "缺少：{}（缺少完整运行库会回退原生硬扛且易掉帧，请点「补齐 FULL 运行库」自动下载补全）",
+                    rt_libs.missing_items.join("、")
+                )
+            } else {
+                format!(
+                    "完整运行库已就绪（D3D12={} · DLSS={} · FSR={}）",
+                    rt_libs.has_d3d12, rt_libs.has_dlss, rt_libs.has_fsr
+                )
+            },
+            fixable: rt_libs.needs_full_package,
+        });
+
+        checks.push(SysCheckItem {
+            id: "page_file".into(),
+            title: "系统虚拟内存与提交上限".into(),
+            status: if commit.is_low_page_file { "error" } else { "ok" }.into(),
+            detail: if commit.is_low_page_file {
+                format!(
+                    "物理 {:.1} GB + 虚拟内存 {:.1} GB = 提交上限 {:.1} GB（已用 {:.1} GB，接近上限易直接闪退，建议开启系统自动管理分页文件）",
+                    commit.ram_total_gb, commit.page_file_total_gb, commit.commit_limit_gb, commit.commit_used_gb
+                )
+            } else {
+                format!(
+                    "提交上限充裕：{:.1} GB（物理 {:.1} GB + 虚拟内存 {:.1} GB）",
+                    commit.commit_limit_gb, commit.ram_total_gb, commit.page_file_total_gb
+                )
+            },
+            fixable: commit.is_low_page_file,
+        });
+
+        let tdr_low = tdr.is_none_or(|v| v < 15);
+        checks.push(SysCheckItem {
+            id: "tdr_delay".into(),
+            title: "显卡驱动超时防掉驱动 (TdrDelay)".into(),
+            status: if tdr_low { "warn" } else { "ok" }.into(),
+            detail: match tdr {
+                Some(sec) if sec >= 15 => format!("已设置为 {sec} 秒（抗高压防 Device Lost）"),
+                Some(sec) => format!("当前仅 {sec} 秒，建议提至 15 秒防止复杂光影加载误判超时"),
+                None => "使用系统默认 2 秒超时，建议提至 15 秒防止长时间游玩掉驱动".into(),
+            },
+            fixable: tdr_low,
+        });
+
+        if tier_info.vendor == "NVIDIA" {
+            let nv = check_nv_profile(&self.larp_root);
+            let nv_bad = nv.has_nvidia_driver && !nv.ok;
+            checks.push(SysCheckItem {
+                id: "nv_profile".into(),
+                title: "NVIDIA 着色器堆 (nv-profile)".into(),
+                status: if nv_bad { "error" } else { "ok" }.into(),
+                detail: if nv_bad {
+                    format!(
+                        "当前 {} MiB（低于 1024 MiB，极易触发 0x887A0005 闪退，一键优化可自动修复）",
+                        nv.heap_mb
+                    )
+                } else {
+                    format!("已设为 {} MiB（≥ 1024 MiB 安全值）", nv.heap_mb.max(1024))
+                },
+                fixable: nv_bad,
+            });
+        }
+
+        checks.push(SysCheckItem {
+            id: "game_dir".into(),
+            title: "GTA VI 游戏主程序定位".into(),
+            status: if game_ok { "ok" } else { "error" }.into(),
+            detail: if game_ok {
+                format!("已绑定：{}", read_game_dir(&self.larp_root).unwrap_or_default())
+            } else {
+                "尚未绑定 game_scarlett_master.exe，点击一键优化可自动全盘识别".into()
+            },
+            fixable: !game_ok,
+        });
+
+        checks.push(SysCheckItem {
+            id: "pipeline_cache".into(),
+            title: "管线与着色器预热缓存".into(),
+            status: if cache_info.is_warm { "ok" } else { "warn" }.into(),
+            detail: if cache_info.is_warm {
+                format!(
+                    "已预热（{} · {} 条管线 · {:.1} MB）",
+                    cache_info.source_version, cache_info.drawn_pipelines, cache_info.pipelines_bin_mb
+                )
+            } else if !candidates.is_empty() {
+                format!(
+                    "当前目录尚未预热，但扫描到 {} 个旧版缓存，一键优化可零拷贝直接复用",
+                    candidates.len()
+                )
+            } else {
+                "冷启动状态（首次进游戏建议先跑完主页⚡预编译以消除后期卡顿）".into()
+            },
+            fixable: !cache_info.is_warm && !candidates.is_empty(),
+        });
+
+        let upscaler_val = s_entries
+            .iter()
+            .find(|e| e.section.eq_ignore_ascii_case("picture") && e.key.eq_ignore_ascii_case("upscaler"))
+            .map(|e| e.value.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let settings_optimized = settings_ini.is_file()
+            && !matches!(upscaler_val.as_str(), "" | "default" | "off")
+            && ctrl_exists;
+        checks.push(SysCheckItem {
+            id: "settings_opt".into(),
+            title: "画质配置与键鼠映射 (settings.ini / controls.ini)".into(),
+            status: if settings_optimized { "ok" } else { "warn" }.into(),
+            detail: if settings_optimized {
+                format!("已同步稳帧方案（upscaler={}）且 controls.ini 就绪", upscaler_val)
+            } else {
+                "当前使用原版默认设置或缺少 controls.ini，点击一键优化将自动写入黄金稳帧参数".into()
+            },
+            fixable: !settings_optimized,
+        });
+
+        let errors = checks.iter().filter(|c| c.status == "error").count() as u32;
+        let warns = checks.iter().filter(|c| c.status == "warn").count() as u32;
+        let score = 100u32.saturating_sub(errors * 18 + warns * 8).max(15);
+        let can_auto_fix_count = checks
+            .iter()
+            .filter(|c| c.fixable && c.id != "runtime_libs" && c.id != "page_file" && c.id != "tdr_delay")
+            .count();
+        let needs_elevated_fix = commit.is_low_page_file || tdr_low;
+        let summary = if errors == 0 && warns == 0 {
+            "全部关键指标最佳：画质、帧率与长玩稳定性已调校到位".to_string()
+        } else if rt_libs.needs_full_package {
+            "检测到缺少完整运行库（DLSS/FSR/D3D12），建议先补齐 FULL 包再配合一键优化".to_string()
+        } else {
+            format!("发现 {errors} 项关键隐患 · {warns} 项可优化项，支持下方一键修复")
+        };
+
+        SysDiagReport {
+            score,
+            summary,
+            gpu_tier: tier_info.tier_label,
+            checks,
+            can_auto_fix_count,
+            needs_full_package: rt_libs.needs_full_package,
+            needs_elevated_fix,
+        }
+    }
+}
+
+fn sync_cfg_to_settings_ini(
+    settings_ini_path: &Path,
+    cfg: &LauncherConfig,
+    include_fg: bool,
+    weather_fix: Option<bool>,
+    include_golden_picture: bool,
+) -> usize {
+    let mut updates = BTreeMap::new();
+    updates.insert("language".to_string(), cfg.language.clone());
+    updates.insert("resolution".to_string(), cfg.resolution.clone());
+    updates.insert("frame_rate".to_string(), cfg.frame_rate.clone());
+    updates.insert("upscaler".to_string(), cfg.upscaler.clone());
+    if !matches!(cfg.upscaler_scale.as_str(), "" | "f10") {
+        updates.insert("upscaler_mode".to_string(), cfg.upscaler_scale.clone());
+    }
+    if !cfg.sharpening.trim().is_empty() {
+        updates.insert("upscaler_sharpening".to_string(), cfg.sharpening.clone());
+    }
+    if !cfg.texture_detail.trim().is_empty() && !cfg.texture_detail.eq_ignore_ascii_case("f10") {
+        updates.insert("texture_detail".to_string(), cfg.texture_detail.clone());
+    }
+    if include_fg && !cfg.frame_generation.eq_ignore_ascii_case("f10") {
+        updates.insert("frame_generation".to_string(), cfg.frame_generation.clone());
+        if !cfg.frame_generation.eq_ignore_ascii_case("off")
+            && !matches!(cfg.frame_generator.as_str(), "" | "f10" | "default")
+        {
+            updates.insert("frame_generator".to_string(), cfg.frame_generator.clone());
+        }
+    }
+    if include_golden_picture {
+        updates.insert("motion_blur".to_string(), "off".to_string());
+    }
+    if let Some(w) = weather_fix {
+        updates.insert(
+            "weather_fix".to_string(),
+            if w { "on" } else { "off" }.to_string(),
+        );
+    }
+    ensure_settings_ini_with_updates(settings_ini_path, &updates).unwrap_or(0)
 }
 
 pub fn handle_custom_protocol_request(larp_root: &Path, uri_str: &str) -> (u16, &'static str, &'static str, Vec<u8>) {
@@ -2545,6 +2873,37 @@ mod tests {
                 "missing JPEG header for {uri}"
             );
         }
+
+        let _ = fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn run_self_test_and_sys_diag_do_not_deadlock() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp_root = std::env::temp_dir().join(format!("larp_rpc_diag_test_{nonce}"));
+        fs::create_dir_all(&tmp_root).unwrap();
+
+        let noop: HostActionSender = Arc::new(|_| {});
+        let core = AppCore::new(tmp_root.clone(), true, noop);
+
+        let (tx, rx) = mpsc::channel();
+        let core_worker = Arc::clone(&core);
+        thread::spawn(move || {
+            let report = core_worker.run_self_test();
+            let diag = core_worker.execute_command("sys.diagnose", &json!({}));
+            let _ = tx.send((report, diag));
+        });
+
+        let (report, diag_res) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("run_self_test or sys.diagnose deadlocked");
+        assert!(report.contains("UI_LOAD_OK"));
+        assert!(report.contains("SysDiagScore="));
+        let val = diag_res.expect("sys.diagnose returned Err");
+        assert_eq!(val.get("ok").and_then(|v| v.as_bool()), Some(true));
 
         let _ = fs::remove_dir_all(&tmp_root);
     }

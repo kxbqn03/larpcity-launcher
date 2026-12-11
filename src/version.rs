@@ -1,5 +1,6 @@
 use crate::types::{
-    EventCallback, ReleaseAssetInfo, ReleaseDetail, ReleaseSummary, SnapshotInfo, UpdateChannel,
+    EventCallback, ReleaseAssetInfo, ReleaseDetail, ReleaseSummary, RuntimeLibsStatus,
+    SnapshotInfo, UpdateChannel,
 };
 use chrono::Local;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
@@ -126,6 +127,11 @@ impl VersionManager {
     /// Returns the snapshots directory (`<larp_root>/versions`).
     pub fn versions_dir(&self) -> &Path {
         &self.versions_dir
+    }
+
+    /// Checks whether `bin\D3D12`, `bin\dlss`, `bin\fsr` and `bin\SDL3.dll` are present.
+    pub fn runtime_libs_status(&self) -> RuntimeLibsStatus {
+        check_runtime_libs_status(&self.larp_root, self.channel)
     }
 
     /// Resolves a proxy URL from explicit settings, Windows Internet Settings, environment
@@ -563,7 +569,8 @@ impl VersionManager {
             }
         }
 
-        let (pref_name, pref_url, _) = pick_preferred_asset(&assets);
+        let prefer_full = self.runtime_libs_status().needs_full_package;
+        let (pref_name, pref_url, _) = pick_preferred_asset(&assets, prefer_full);
         detail.preferred_asset = pref_name;
         detail.preferred_url = pref_url;
 
@@ -1132,7 +1139,8 @@ impl VersionManager {
             return;
         }
         let is_prerelease = api_pre.unwrap_or_else(|| contains_ascii_ci(&tag, "-rc"));
-        let (preferred_asset, preferred_url, _) = pick_preferred_asset(&assets);
+        let prefer_full = self.runtime_libs_status().needs_full_package;
+        let (preferred_asset, preferred_url, _) = pick_preferred_asset(&assets, prefer_full);
         let expected_sha256 = if !preferred_asset.is_empty() && !body.is_empty() {
             Self::try_extract_sha256_for_file(&body, &preferred_asset).unwrap_or_default()
         } else {
@@ -1609,7 +1617,58 @@ fn parse_api_assets(root: &Value) -> Vec<ReleaseAssetInfo> {
     out
 }
 
-fn pick_preferred_asset(assets: &[ReleaseAssetInfo]) -> (String, String, String) {
+fn dir_has_dll(dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let p = e.path();
+        p.is_file()
+            && p.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
+    })
+}
+
+/// Checks whether essential LarpCity FULL-package runtime DLL folders exist under `<larp_root>/bin`.
+pub fn check_runtime_libs_status(larp_root: &Path, channel: UpdateChannel) -> RuntimeLibsStatus {
+    let bin = larp_root.join("bin");
+    let has_d3d12 = bin.join("D3D12").join("D3D12Core.dll").is_file();
+    let has_dlss = dir_has_dll(&bin.join("dlss"));
+    let has_fsr = dir_has_dll(&bin.join("fsr"));
+    let has_sdl3 = bin.join("SDL3.dll").is_file();
+
+    let mut missing_items = Vec::new();
+    if !has_d3d12 {
+        missing_items.push("bin\\D3D12 (Agility SDK)".to_string());
+    }
+    if channel == UpdateChannel::Nvidia {
+        if !has_dlss {
+            missing_items.push("bin\\dlss (DLSS 超分/帧生成)".to_string());
+        }
+    } else if !has_fsr {
+        missing_items.push("bin\\fsr (FSR 3.1/4)".to_string());
+    }
+    if !has_dlss && !has_fsr && missing_items.iter().all(|s| !s.contains("dlss") && !s.contains("fsr")) {
+        missing_items.push("bin\\dlss 或 bin\\fsr (超分辨率运行库)".to_string());
+    }
+
+    let needs_full_package = !has_d3d12
+        || (channel == UpdateChannel::Nvidia && !has_dlss)
+        || (channel != UpdateChannel::Nvidia && !has_fsr)
+        || (!has_dlss && !has_fsr);
+
+    RuntimeLibsStatus {
+        has_d3d12,
+        has_dlss,
+        has_fsr,
+        has_sdl3,
+        needs_full_package,
+        missing_items,
+    }
+}
+
+fn pick_preferred_asset(assets: &[ReleaseAssetInfo], prefer_full: bool) -> (String, String, String) {
     let upd = assets
         .iter()
         .find(|a| ends_with_ascii_ci(&a.name, ".zip") && contains_ascii_ci(&a.name, "UPDATE"));
@@ -1617,7 +1676,11 @@ fn pick_preferred_asset(assets: &[ReleaseAssetInfo]) -> (String, String, String)
         .iter()
         .find(|a| ends_with_ascii_ci(&a.name, ".zip") && contains_ascii_ci(&a.name, "FULL"));
     let any_zip = assets.iter().find(|a| ends_with_ascii_ci(&a.name, ".zip"));
-    let chosen = upd.or(full).or(any_zip);
+    let chosen = if prefer_full {
+        full.or(upd).or(any_zip)
+    } else {
+        upd.or(full).or(any_zip)
+    };
     (
         chosen.map(|a| a.name.clone()).unwrap_or_default(),
         chosen.map(|a| a.url.clone()).unwrap_or_default(),
@@ -2025,5 +2088,51 @@ D648B88DFF2D9A256729E9F67BC9484F4E87877487EDE52251FF145EEAB6931A  larp.exe (insi
         assert!(should_use_github_mirror(
             "https://github.com/larpcity/larp/releases/download/v1.3.1-amd-rc.3/SHA256SUMS.txt"
         ));
+    }
+
+    #[test]
+    fn test_runtime_libs_status_and_full_asset_selection() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let tmp = std::env::temp_dir().join(format!("larp_rt_libs_test_{nonce}"));
+        let bin = tmp.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+
+        let cold_nv = check_runtime_libs_status(&tmp, UpdateChannel::Nvidia);
+        assert!(!cold_nv.has_d3d12);
+        assert!(!cold_nv.has_dlss);
+        assert!(cold_nv.needs_full_package);
+        assert!(cold_nv.missing_items.len() >= 2);
+
+        let assets = vec![
+            ReleaseAssetInfo {
+                name: "larp-v1.3.1-rc.4-windows-UPDATE.zip".into(),
+                url: "https://example.com/update.zip".into(),
+                size: 100,
+            },
+            ReleaseAssetInfo {
+                name: "larp-v1.3.1-rc.4-windows-FULL.zip".into(),
+                url: "https://example.com/full.zip".into(),
+                size: 200,
+            },
+        ];
+        let (name_full, _, _) = pick_preferred_asset(&assets, cold_nv.needs_full_package);
+        assert!(name_full.contains("FULL.zip"));
+
+        fs::create_dir_all(bin.join("D3D12")).unwrap();
+        fs::write(bin.join("D3D12").join("D3D12Core.dll"), b"MZ").unwrap();
+        fs::create_dir_all(bin.join("dlss")).unwrap();
+        fs::write(bin.join("dlss").join("nvngx_dlss.dll"), b"MZ").unwrap();
+
+        let warm_nv = check_runtime_libs_status(&tmp, UpdateChannel::Nvidia);
+        assert!(warm_nv.has_d3d12);
+        assert!(warm_nv.has_dlss);
+        assert!(!warm_nv.needs_full_package);
+        let (name_upd, _, _) = pick_preferred_asset(&assets, warm_nv.needs_full_package);
+        assert!(name_upd.contains("UPDATE.zip"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

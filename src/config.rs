@@ -100,45 +100,98 @@ pub fn detect_gpu_tier(gpu_name: &str, vram_mb: f64) -> GpuTierInfo {
     }
 }
 
+/// Detects NVIDIA Ada/Blackwell (RTX 40/50 series) cards with hardware Optical Flow FG.
+pub fn is_rtx_40_or_50_gpu(gpu_name: &str) -> bool {
+    let lower = gpu_name.to_ascii_lowercase();
+    [
+        "rtx 4050", "rtx 4060", "rtx 4070", "rtx 4080", "rtx 4090", "rtx 5050", "rtx 5060",
+        "rtx 5070", "rtx 5080", "rtx 5090", "rtx 40", "rtx 50",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
 /// Universal all-GPU auto preset tuner (RTX 4090 / 5090 / 4070 / 4060 / RX 9070 / 7900 / 6750 GRE / Intel Arc).
 pub fn apply_universal_auto_preset(cfg: &mut LauncherConfig, gpu_name: &str, vram_mb: f64, preset_key: &str) {
     let info = detect_gpu_tier(gpu_name, vram_mb);
     apply_hardware_profile_preset(cfg, info.legacy_profile, preset_key);
+    cfg.fg_launcher_override = false;
+    cfg.stream_budget = "default".into();
     cfg.upscaler = match info.vendor {
         "NVIDIA" => "dlss".to_string(),
         _ => "fsr".to_string(),
     };
+    let has_nv_hw_fg = info.vendor == "NVIDIA" && is_rtx_40_or_50_gpu(gpu_name);
+
     match info.tier {
         "flagship" => {
             cfg.console = "series-x".into();
             cfg.resolution = "2560x1440".into();
             cfg.display_mode = "fullscreen".into();
             cfg.frame_rate = "60".into();
-            cfg.stream_budget = "default".into();
+            cfg.texture_detail = "default".into();
             cfg.kept_mips_mb = "1024".into();
             cfg.preload_threads = "8".into();
+            cfg.upscaler_scale = "quality".into();
             if info.vendor == "NVIDIA" {
-                cfg.upscaler_scale = "quality".into();
+                cfg.sharpening = "0.25".into();
+                cfg.frame_generator = if has_nv_hw_fg { "dlss".into() } else { "off".into() };
+                cfg.frame_generation = if has_nv_hw_fg { "2x".into() } else { "off".into() };
+            } else {
+                cfg.sharpening = "0.4".into();
+                cfg.frame_generator = "fsr".into();
+                cfg.frame_generation = "2x".into();
             }
         }
         "high_mid" => {
             cfg.console = "series-s".into();
             cfg.resolution = "1920x1080".into();
             cfg.display_mode = "fullscreen_1k".into();
-            cfg.frame_rate = if preset_key == "cool_60" { "30".into() } else { "60".into() };
-            cfg.stream_budget = "default".into();
+            cfg.frame_rate = "60".into();
+            cfg.texture_detail = "default".into();
             cfg.kept_mips_mb = "512".into();
             cfg.preload_threads = "6".into();
+            cfg.upscaler_scale = "quality".into();
+            if info.vendor == "NVIDIA" {
+                cfg.sharpening = "0.25".into();
+                cfg.frame_generator = if has_nv_hw_fg { "dlss".into() } else { "off".into() };
+                cfg.frame_generation = if has_nv_hw_fg { "2x".into() } else { "off".into() };
+            } else {
+                cfg.sharpening = "0.5".into();
+                cfg.frame_generator = "fsr".into();
+                cfg.frame_generation = "2x".into();
+            }
         }
         _ => {
             cfg.console = "series-s".into();
             cfg.resolution = "1920x1080".into();
             cfg.display_mode = "fullscreen_1k".into();
-            cfg.frame_rate = "30".into();
-            cfg.frame_generation = "2x".into();
-            cfg.stream_budget = "default".into();
+            cfg.texture_detail = "1 level down".into();
             cfg.kept_mips_mb = "256".into();
-            cfg.preload_threads = if info.vendor == "NVIDIA" { "1".into() } else { "4".into() };
+            if info.vendor == "NVIDIA" {
+                cfg.upscaler = "dlss".into();
+                cfg.upscaler_scale = "quality".into();
+                cfg.sharpening = "0.25".into();
+                cfg.reflex = "on".into();
+                cfg.preload_threads = "1".into();
+                if has_nv_hw_fg {
+                    cfg.frame_rate = "40".into();
+                    cfg.frame_generator = "dlss".into();
+                    cfg.frame_generation = "2x".into();
+                } else {
+                    cfg.frame_rate = "60".into();
+                    cfg.frame_generator = "off".into();
+                    cfg.frame_generation = "off".into();
+                }
+            } else {
+                cfg.upscaler = "fsr".into();
+                cfg.upscaler_scale = "balanced".into();
+                cfg.sharpening = "0.4".into();
+                cfg.preload_threads = "4".into();
+                cfg.frame_rate = "40".into();
+                cfg.frame_generator = "fsr".into();
+                cfg.frame_generation = "2x".into();
+            }
         }
     }
 }
@@ -734,6 +787,12 @@ mod tests {
         assert_eq!(c4060.console, "series-s");
         assert_eq!(c4060.kept_mips_mb, "256");
         assert_eq!(c4060.upscaler, "dlss");
+        assert_eq!(c4060.upscaler_scale, "quality");
+        assert_eq!(c4060.texture_detail, "1 level down");
+        assert_eq!(c4060.frame_rate, "40");
+        assert_eq!(c4060.frame_generator, "dlss");
+        assert_eq!(c4060.frame_generation, "2x");
+        assert!(!c4060.fg_launcher_override);
 
         let arc = detect_gpu_tier("Intel(R) Arc(TM) B580 Graphics", 12288.0);
         assert_eq!(arc.vendor, "INTEL");

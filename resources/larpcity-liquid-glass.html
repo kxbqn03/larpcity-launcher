@@ -1303,6 +1303,10 @@
               <button id="btnPrewarm" class="circle-action lg-chrome" aria-label="预编译着色器管线" title="单人纯净预编译管线">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
               </button>
+
+              <button id="btnSysCheckHome" class="circle-action lg-chrome" aria-label="一键系统检测与画质稳帧优化" title="一键系统检测 · 画质稳帧优化">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </button>
             </div>
           </div>
 
@@ -1484,6 +1488,14 @@
               <button id="btnImportUpdZip" class="quiet-btn" style="height:34px;padding:0 12px;font-size:12px;">导入本地包</button>
             </div>
 
+            <div id="updRuntimeBanner" class="lg-well hw-strip" style="display:none;margin-bottom:12px;">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                <span class="status-dot" style="background:#FF453A;box-shadow:0 0 8px rgba(255,69,58,0.45);"></span>
+                <div id="updRuntimeText" style="font-size:11.5px;color:var(--ink-soft);line-height:1.45;">检测到缺少完整运行库（DLSS/FSR/D3D12），已自动切换 FULL 完整包。</div>
+              </div>
+              <button id="btnRepairRuntimeUpd" class="cta-pearl sm" style="height:28px;padding:0 12px;font-size:11.5px;flex-shrink:0;">立即下载 FULL 包</button>
+            </div>
+
             <div id="updProgBox" style="display:none;margin-bottom:14px;">
               <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--ink-soft);margin-bottom:6px;">
                 <span id="updProgLabel">正在通过加速通道下载并校验...</span>
@@ -1509,7 +1521,7 @@
               </div>
               <div class="item-row">
                 <div style="min-width:0;flex:1;">
-                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.6</div>
+                  <div class="item-title" id="launcherVerTitle">启动器本体 · v1.5.7</div>
                   <div class="item-sub clamp-2" id="launcherVerSub">GitHub 自动发版 (kxbqn03/larpcity-launcher) · SHA-256 校验与热更重启</div>
                 </div>
                 <button id="btnUpdLauncher" class="quiet-btn" style="height:30px;padding:0 12px;font-size:11.5px;flex-shrink:0;">检测</button>
@@ -1559,7 +1571,10 @@
                     <div id="hwStripSub" style="font-size:11px;color:var(--ink-muted);margin-top:2px;">无需手动选卡 · 已匹配本机最优图形通道与虚拟内存规则</div>
                   </div>
                 </div>
-                <button id="btnResetOpt" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">恢复自动推荐</button>
+                <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                  <button id="btnOneClickOptimize" class="cta-pearl sm" style="height:28px;padding:0 12px;font-size:11.5px;">一键体检优化</button>
+                  <button id="btnResetOpt" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">恢复自动推荐</button>
+                </div>
               </div>
 
               <div id="pageFileBanner" class="lg-well hw-strip" style="display:none;">
@@ -1570,6 +1585,16 @@
                   </div>
                 </div>
                 <button id="btnOpenVmem" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;flex-shrink:0;">打开虚拟内存设置</button>
+              </div>
+
+              <div id="runtimeLibsBanner" class="lg-well hw-strip" style="display:none;">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                  <span class="status-dot" style="background:#FF453A;box-shadow:0 0 8px rgba(255,69,58,0.45);"></span>
+                  <div id="runtimeLibsText" style="font-size:11.5px;color:var(--ink-soft);line-height:1.45;">
+                    检测到缺少完整运行库（bin\dlss / bin\fsr / bin\D3D12），会导致无法开启 DLSS 帧生成与低帧卡顿。
+                  </div>
+                </div>
+                <button id="btnRepairRuntimeCfg" class="cta-pearl sm" style="height:28px;padding:0 12px;font-size:11.5px;flex-shrink:0;">一键补齐 FULL 包</button>
               </div>
 
               <div class="opt-grid">
@@ -1924,6 +1949,34 @@
       <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--ink-muted);">
         <span id="sheetMeta"></span>
         <span id="sheetRisk"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Diagnostics & One-Click Optimize Modal -->
+  <div id="sysDiagBackdrop" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="diagTitle">
+    <div class="glass-sheet lg-card" style="width:min(590px, 100%);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <div style="min-width:0;">
+          <div id="diagTitle" style="font-size:15.5px;font-weight:700;">系统环境检测 · 画质稳帧一键优化</div>
+          <div id="diagHwSub" style="font-size:11.5px;color:var(--ink-muted);margin-top:2px;">正在读取硬件配置与 LarpCity 运行环境...</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+          <span id="diagScorePill" class="xbox-tag" style="height:24px;padding:0 10px;font-size:11.5px;">-- 分</span>
+          <button id="btnCloseDiag" class="quiet-btn" style="height:28px;padding:0 12px;font-size:11.5px;">关闭</button>
+        </div>
+      </div>
+
+      <div id="diagSummaryBar" class="lg-well" style="padding:10px 12px;font-size:12px;line-height:1.5;color:var(--ink-soft);">
+        正在执行全项检测（运行库、虚拟内存、TDR、着色器堆、管线缓存、画质参数）...
+      </div>
+
+      <div id="diagCheckList" class="cfg-scroll" style="max-height:290px;"></div>
+
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+        <button id="btnDiagFixLibs" class="quiet-btn" style="display:none;height:34px;padding:0 13px;font-size:12px;">补齐 FULL 运行库</button>
+        <button id="btnDiagFixSys" class="quiet-btn" style="display:none;height:34px;padding:0 13px;font-size:12px;">修复虚拟内存/防掉驱动</button>
+        <button id="btnDiagAutoOpt" class="cta-pearl sm">一键画质稳帧优化</button>
       </div>
     </div>
   </div>
@@ -2555,6 +2608,99 @@
   };
   $("#btnSendSrvCmd").onclick = sendSrvCmd;
   $("#inpSrvCmd").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendSrvCmd(); } });
+  function renderSysDiagReport(diag) {
+    if (!diag) return;
+    const sc = Number(diag.score || 0);
+    const pill = $("#diagScorePill");
+    pill.textContent = `${sc} 分`;
+    pill.style.color = sc >= 90 ? "#30D158" : (sc >= 70 ? "#FFD60A" : "#FF453A");
+    pill.style.borderColor = sc >= 90 ? "rgba(48,209,88,0.4)" : (sc >= 70 ? "rgba(255,214,10,0.4)" : "rgba(255,69,58,0.45)");
+    $("#diagHwSub").textContent = diag.gpuTier || "自动硬件识别";
+    $("#diagSummaryBar").textContent = diag.summary || "体检完成";
+    $("#btnDiagFixLibs").style.display = diag.needsFullPackage ? "inline-flex" : "none";
+    $("#btnDiagFixSys").style.display = diag.needsElevatedFix ? "inline-flex" : "none";
+
+    const list = $("#diagCheckList");
+    list.innerHTML = "";
+    (diag.checks || []).forEach((c) => {
+      const dotColor = c.status === "ok" ? "#30D158" : (c.status === "warn" ? "#FFD60A" : "#FF453A");
+      const statusText = c.status === "ok" ? "正常" : (c.status === "warn" ? "可优化" : "需修复");
+      const row = document.createElement("div");
+      row.className = "item-row";
+      row.innerHTML = `
+        <div style="display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1;">
+          <span class="status-dot" style="margin-top:5px;flex-shrink:0;background:${dotColor};box-shadow:0 0 8px ${dotColor}66;"></span>
+          <div style="min-width:0;">
+            <div class="item-title" style="font-size:12.5px;">${c.title}</div>
+            <div class="item-sub" style="white-space:normal;line-height:1.42;margin-top:2px;">${c.detail}</div>
+          </div>
+        </div>
+        <span class="xbox-tag" style="color:${dotColor};">${statusText}</span>`;
+      list.appendChild(row);
+    });
+  }
+  async function openSysDiagModal() {
+    $("#sysDiagBackdrop").classList.add("open");
+    if (!isDesktop) {
+      return renderSysDiagReport({
+        score: 84,
+        gpuTier: "NVIDIA 8GB · 主流防爆显存通道",
+        summary: "预览模式：检测到可一键写入 DLSS + 2x 帧生成稳帧方案",
+        needsFullPackage: false,
+        needsElevatedFix: false,
+        checks: [
+          { id: "runtime_libs", title: "LarpCity FULL 运行库", status: "ok", detail: "D3D12 / DLSS / FSR 已就绪" },
+          { id: "settings_opt", title: "画质与稳帧参数", status: "warn", detail: "点击一键优化写入 4060 黄金画质方案" }
+        ]
+      });
+    }
+    try {
+      const res = await hostCall("sys.diagnose");
+      if (res?.state) hydrateAppState(res.state);
+      if (res?.diag) renderSysDiagReport(res.diag);
+    } catch (e) { toast(`系统体检失败：${e.message || e}`); }
+  }
+  $("#btnSysCheckHome").onclick = openSysDiagModal;
+  $("#btnOneClickOptimize").onclick = openSysDiagModal;
+  $("#btnCloseDiag").onclick = () => $("#sysDiagBackdrop").classList.remove("open");
+  $("#sysDiagBackdrop").onclick = (e) => { if (e.target === $("#sysDiagBackdrop")) $("#sysDiagBackdrop").classList.remove("open"); };
+  $("#btnDiagAutoOpt").onclick = async () => {
+    if (!isDesktop) return toast("已按本机硬件应用黄金画质稳帧方案");
+    const btn = $("#btnDiagAutoOpt");
+    btn.disabled = true;
+    btn.textContent = "正在优化...";
+    try {
+      const res = await hostCall("sys.autoOptimize");
+      if (res?.state) hydrateAppState(res.state);
+      if (res?.diag) renderSysDiagReport(res.diag);
+      toast(res?.msg || "一键画质稳帧优化完成");
+    } catch (e) { toast(`优化失败：${e.message || e}`); }
+    finally {
+      btn.disabled = false;
+      btn.textContent = "一键画质稳帧优化";
+    }
+  };
+  $("#btnDiagFixSys").onclick = async () => {
+    if (!isDesktop) return toast("将请求管理员权限开启系统托管虚拟内存与 TdrDelay=15");
+    const btn = $("#btnDiagFixSys");
+    btn.disabled = true;
+    try {
+      const res = await hostCall("sys.fixStability");
+      if (res?.state) hydrateAppState(res.state);
+      if (res?.diag) renderSysDiagReport(res.diag);
+      toast(res?.msg || "系统稳定性修复已应用");
+    } catch (e) { toast(`修复取消或失败：${e.message || e}`); }
+    finally { btn.disabled = false; }
+  };
+  const jumpToFullRepair = () => {
+    $("#sysDiagBackdrop").classList.remove("open");
+    switchView("updates");
+    setTimeout(() => $("#btnUpdateNow").click(), 180);
+  };
+  $("#btnDiagFixLibs").onclick = jumpToFullRepair;
+  $("#btnRepairRuntimeCfg").onclick = jumpToFullRepair;
+  $("#btnRepairRuntimeUpd").onclick = () => $("#btnUpdateNow").click();
+
   $("#btnOpenVmem").onclick = async () => {
     if (!isDesktop) return toast("将打开 Windows 性能选项 → 高级 → 虚拟内存设置");
     try { toast((await hostCall("sys.openVirtualMemory"))?.msg || "已打开虚拟内存设置"); }
@@ -3641,6 +3787,20 @@
         $("#pageFileText").textContent = `检测到分页文件仅 ${ci.pageFileTotalGb} GB（系统提交上限 ${ci.commitLimitGb} GB / 已用 ${ci.commitUsedGb} GB）；建议设为“系统管理的大小”或 ≥16 GB，避免满显存时分配失败闪退。`;
       }
     }
+    if (s.runtimeLibs) {
+      const rt = s.runtimeLibs;
+      const missingStr = Array.isArray(rt.missingItems) && rt.missingItems.length
+        ? rt.missingItems.join("、")
+        : "bin\\dlss / bin\\fsr / bin\\D3D12";
+      const showRt = !!rt.needsFullPackage;
+      $("#runtimeLibsBanner").style.display = showRt ? "flex" : "none";
+      $("#updRuntimeBanner").style.display = showRt ? "flex" : "none";
+      if (showRt) {
+        const msg = `检测到缺少完整运行库（${missingStr}），会导致无法开启 DLSS/FSR 帧生成且画质/帧率暴跌；已自动为您切换为 FULL 完整包。`;
+        $("#runtimeLibsText").textContent = msg;
+        $("#updRuntimeText").textContent = `缺少：${missingStr}（仅覆盖过 UPDATE 包会出现此情况）· 点右侧一键补齐 FULL 完整包`;
+      }
+    }
     if (Array.isArray(s.saves)) { cachedSaves = s.saves; renderSaves(); }
     if (Array.isArray(s.releases)) { cachedReleases = s.releases; }
     if (Array.isArray(s.snapshots)) { cachedSnapshots = s.snapshots; }
@@ -3653,7 +3813,7 @@
     if (s.launcherUpdate) {
       const lu = s.launcherUpdate;
       cachedLauncherUpdate = lu;
-      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.6";
+      const curVer = lu.currentVersion || s.launcherVersion || "v1.5.7";
       const btnL = $("#btnUpdLauncher");
       if (lu.hasUpdate && lu.latestVersion) {
         $("#launcherVerTitle").textContent = `启动器本体 · ${curVer} → ${lu.latestVersion} 可用`;

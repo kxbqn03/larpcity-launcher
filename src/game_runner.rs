@@ -1443,6 +1443,53 @@ pub fn apply_nv_profile_1024(larp_root: &Path) -> Result<(), String> {
     }
 }
 
+/// Applies elevated Windows stability fixes: system-managed pagefile and/or `TdrDelay = 15`.
+pub fn apply_system_stability_fix(fix_pagefile: bool, fix_tdr: bool) -> Result<String, String> {
+    if !fix_pagefile && !fix_tdr {
+        return Ok("当前虚拟内存与显卡 TDR 超时均已处于安全状态，无需修改。".to_string());
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let mut inner_cmds: Vec<&str> = Vec::new();
+    if fix_pagefile {
+        inner_cmds.push(
+            "$cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue; if ($cs -and -not $cs.AutomaticManagedPagefile) { $cs | Set-CimInstance -Property @{ AutomaticManagedPagefile = $true } | Out-Null }",
+        );
+        parts.push("系统自动管理虚拟内存分页文件");
+    }
+    if fix_tdr {
+        inner_cmds.push(
+            "$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers'; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty -Path $k -Name TdrDelay -Value 15 -Type DWord; Set-ItemProperty -Path $k -Name TdrDdiDelay -Value 15 -Type DWord",
+        );
+        parts.push("显卡 TdrDelay/TdrDdiDelay 15 秒防掉驱动");
+    }
+    let script = inner_cmds.join("; ");
+    let encoded_script = script.replace('\'', "''");
+    let launch_cmd = format!(
+        "Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command','{encoded_script}' -Verb RunAs -Wait"
+    );
+
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-Command", &launch_cmd]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let status = cmd
+        .status()
+        .map_err(|e| format!("提权执行系统稳定性修复失败: {e}"))?;
+    if status.success() {
+        crate::logger::log_info(&format!(
+            "applied system stability fix: pagefile={}, tdr={}",
+            fix_pagefile, fix_tdr
+        ));
+        Ok(format!(
+            "已写入：{}（建议重启一次电脑使其完全生效）",
+            parts.join(" + ")
+        ))
+    } else {
+        Err("已取消管理员权限授权，未修改系统设置。".to_string())
+    }
+}
+
 /// Spawns `bin/larp.exe` (normal, preload, or translate), streams ANSI-stripped stdout/stderr
 /// to `logs/play.log` or `logs/translate.log`, and watches exit code to emit `"crashDiag"` on
 /// unexpected non-zero exit.
